@@ -1,0 +1,20 @@
+name: MonoKit
+version: '${mod_version}'
+main: dev.cloudfl4re.monokit.bukkit.MonoKit
+api-version: '1.21.1'
+authors: [cloudfl4re, FunnierStation]
+description: MonoKit 舞台灯具、像素模型与控台通信
+load: POSTWORLD
+commands:
+  monokit:
+    aliases: [mk]
+    description: 管理 MonoKit 舞台灯光
+    usage: /monokit
+    permission: monokit.admin
+permissions:
+  monokit.admin:
+    description: 管理舞台灯光
+    default: op
+  monokit.build:
+    description: 放置和拆除舞台设备
+    default: op

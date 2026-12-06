@@ -1,0 +1,139 @@
+package dev.cloudfl4re.monokit.server;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.cloudfl4re.monokit.config.MessageCatalog;
+import dev.cloudfl4re.monokit.config.ServerSettings;
+import dev.cloudfl4re.monokit.network.UdpServer;
+import dev.cloudfl4re.monokit.persistence.ConsoleStorage;
+import dev.cloudfl4re.monokit.persistence.SaveCoordinator;
+import dev.cloudfl4re.monokit.persistence.ShowDocument;
+import dev.cloudfl4re.monokit.persistence.ShowStorage;
+import dev.cloudfl4re.monokit.service.*;
+import dev.cloudfl4re.monokit.util.TaskScheduler;
+import java.nio.file.Files;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.function.Consumer;
+import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public final class ServerRuntime implements AutoCloseable {
+    private final JavaPlugin plugin;
+    private final TaskScheduler scheduler;
+    private final MessageCatalog messages;
+    private final ServerSettings config;
+    private volatile ServerSettings.Snapshot settings;
+    private final ShowStorage storage;
+    private final ConsoleStorage consoleStorage;
+    private final ShowDocument document;
+    private final FixtureManager fixtures;
+    private final SceneManager scenes;
+    private final StageManager stages;
+    private final FixtureItems items;
+    private final FixtureWorld world;
+    private final UdpServer udp;
+    private final SubscriptionManager subscriptions;
+    private final SaveCoordinator saves;
+    private final WebService web=new WebService();
+    private final SharedConsoleRegistry sharedConsoles=new SharedConsoleRegistry();
+    private final ConsoleDispatcher dispatcher;
+    private final ConsoleSnapshot snapshot=new ConsoleSnapshot();
+    private final ArrayBlockingQueue<Command> commands=new ArrayBlockingQueue<>(256);
+    private volatile String published;
+    private volatile boolean closed;
+    private boolean dirty=true;
+    private long lastPublishedSharedVersion=-1;
+    private int ticks;
+    public ServerRuntime(JavaPlugin plugin,TaskScheduler scheduler,MessageCatalog messages) throws Exception {
+        this.plugin=plugin;this.scheduler=scheduler;this.messages=messages;
+        config=new ServerSettings(plugin);settings=config.read();
+        var directory=plugin.getDataFolder().toPath();
+        var data=directory.resolve("data");Files.createDirectories(data);
+        storage=new ShowStorage(data);document=storage.load();fixtures=new FixtureManager(document);
+        consoleStorage=new ConsoleStorage(data,error -> plugin.getLogger().warning("consoles.json: " + error));
+        try { sharedConsoles.loadPersisted(consoleStorage.load()); } catch (Exception exception) { plugin.getLogger().warning("consoles.json: " + exception.getMessage()); }
+        items=new FixtureItems(plugin,messages);world=new FixtureWorld(fixtures,items,this::changed);
+        scenes=new SceneManager(document,fixtures);
+        stages=new StageManager(document,fixtures,scenes,sharedConsoles);
+        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,sharedConsoles,items,messages,this::changed);
+        for(var level:Bukkit.getWorlds())for(var chunk:level.getLoadedChunks())world.load(chunk);
+        udp=new UdpServer(settings.udpBind(),settings.udpPort(),error -> plugin.getLogger().severe(messages.text("udp_failed",error)));
+        subscriptions=new SubscriptionManager(plugin,udp,fixtures);
+        saves=new SaveCoordinator(storage,error -> plugin.getLogger().severe(messages.text("save_failed",error)));
+        publish();
+        web.start(java.nio.file.Path.of("lib/monokit"),settings,() -> published,this::enqueue,() -> settings.wsSecret(),error -> plugin.getLogger().severe(messages.text("gateway_failed",error)));
+        plugin.getLogger().info(messages.text("started",settings.webBind(),settings.webPort(),settings.udpPort(),settings.wsSecret()));
+    }
+    private void enqueue(String request,Consumer<String> reply){
+        if(closed||!commands.offer(new Command(request,reply))){
+            var result=new JsonObject();result.addProperty("type","result");
+            try{var id=JsonParser.parseString(request).getAsJsonObject().get("requestId");if(id!=null&&id.isJsonPrimitive())result.add("requestId",id);}catch(RuntimeException ignored){}
+            result.addProperty("ok",false);result.addProperty("message",messages.text("queue_full"));reply.accept(result.toString());
+        }
+    }
+    public void tick(){
+        if(closed)return;
+        for(int count=0;count<32;count++){var command=commands.poll();if(command==null)break;command.reply().accept(dispatcher.execute(command.request()));}
+        fixtures.updateFollowTargets();
+        subscriptions.update(settings.viewRange());
+        ticks++;
+        long sharedVer = sharedConsoles.version();
+        if(ticks%4==0||sharedVer!=lastPublishedSharedVersion){lastPublishedSharedVersion=sharedVer;publish();}
+        if(dirty&&ticks%20==0){saves.submit(storage.encode(document));dirty=false;}
+        if(ticks%20==0&&sharedConsoles.consumePersistedDirty()){
+            consoleStorage.submit(sharedConsoles.encodePersisted());
+        }
+    }
+    private void publish(){published=snapshot.encode(document,fixtures,stages,sharedConsoles,udp,web.status(),settings.udpPort());}
+    public void changed(){dirty=true;}
+    public void login(Player player){if(!closed)subscriptions.login(player,settings);}
+    public void syncViewer(Player player, boolean directory){if(!closed)subscriptions.sync(player,settings,directory);}
+    public void logout(UUID id){subscriptions.logout(id);}
+    public FixtureItems items(){return items;}
+    public FixtureManager fixtures(){return fixtures;}
+    public StageManager stages(){return stages;}
+    public FixtureWorld world(){return world;}
+    public ServerSettings.Snapshot settings(){return settings;}
+    public void message(CommandSender sender,String key,Object...args){
+        var formatter=web.formatter();String text=messages.text(key,args);
+        sender.sendMessage(formatter==null?text.replaceAll("<[^>]+>",""):formatter.legacy(text));
+    }
+    public void status(CommandSender sender){
+        var sessions = udp.sessions();
+        long now = System.currentTimeMillis();
+        long online = sessions.stream().filter(session -> session.connected(now)).count();
+        message(sender,"status",fixtures.all().size(),online + "/" + sessions.size(),web.status(),settings.udpPort());
+    }
+    public void console(CommandSender sender){
+        if(sender instanceof Player player&&player.getListeningPluginChannels().contains(dev.cloudfl4re.monokit.network.PluginWire.CHANNEL)){
+            var message=new JsonObject();
+            message.addProperty("type","console");
+            message.addProperty("ws",settings.wsEndpoint());
+            message.addProperty("key",settings.wsSecret());
+            player.sendPluginMessage(plugin,dev.cloudfl4re.monokit.network.PluginWire.CHANNEL,dev.cloudfl4re.monokit.network.PluginWire.encode(message.toString()));
+        }
+        message(sender,"console",settings.wsEndpoint(),settings.wsSecret());
+    }
+    public void reload(CommandSender sender){
+        scheduler.async(() -> {
+            ServerSettings.Snapshot loaded;String error=null;
+            try{loaded=config.reload();messages.reload();}catch(Exception exception){loaded=null;error=exception.getMessage();}
+            var next=loaded;String failure=error;
+            if(!closed)scheduler.execute(() -> {
+                if(closed)return;
+                if(next!=null){var old=settings;settings=new ServerSettings.Snapshot(old.webBind(),old.webPort(),next.wsEndpoint(),old.udpBind(),old.udpPort(),next.advertisedHost(),next.advertisedPort(),next.viewRange(),next.fixtureLimit(),next.wsSecret());message(sender,"reloaded");}
+                else message(sender,"reload_failed",failure);
+            });
+        });
+    }
+    @Override public void close(){
+        closed=true;
+        consoleStorage.submit(sharedConsoles.encodePersisted());
+        consoleStorage.close();
+        web.close();udp.close();commands.clear();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();
+    }
+    private record Command(String request,Consumer<String> reply){}
+}

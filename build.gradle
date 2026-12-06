@@ -1,0 +1,23 @@
+plugins {
+    id 'base'
+    id 'net.neoforged.moddev' version '2.0.148' apply false
+}
+
+allprojects {
+    version = "${mod_version}+mc1.21.1"
+    group = 'dev.cloudfl4re.monokit'
+}
+
+subprojects {
+    apply plugin: 'java-library'
+    java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+    repositories { mavenCentral() }
+    sourceSets.main {
+        java.srcDirs = [rootProject.file('src/common/java'), rootProject.file("src/${project.name}/java")]
+        resources.srcDirs = [rootProject.file('src/common/resources'), rootProject.file("src/${project.name}/resources")]
+    }
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+}
+tasks.named('assemble') { dependsOn ':client:assemble', ':console:assemble', ':server:assemble' }
+tasks.named('check') { dependsOn ':client:check', ':console:check', ':server:check' }
+tasks.register('runClient') { dependsOn ':client:runClient' }

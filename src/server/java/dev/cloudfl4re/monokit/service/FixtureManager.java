@@ -1,0 +1,697 @@
+package dev.cloudfl4re.monokit.service;
+
+import dev.cloudfl4re.monokit.model.ControllerState;
+import dev.cloudfl4re.monokit.model.FixtureKind;
+import dev.cloudfl4re.monokit.model.FixtureRecord;
+import dev.cloudfl4re.monokit.model.LightingState;
+import dev.cloudfl4re.monokit.persistence.ShowDocument;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
+import org.bukkit.Bukkit;
+
+public final class FixtureManager {
+    private static final List<String> LIGHT_KINDS = List.of("profile", "follow", "laser", "q7", "line");
+    private static final double FOLLOW_MAX_RANGE = 64.0;
+    private static final double FOLLOW_PIVOT_Y = 0.5278;
+    private final ShowDocument document;
+    private final LinkedHashMap<UUID, FixtureRecord> fixtures = new LinkedHashMap<>();
+    private final HashMap<UUID, FlowPos> flowOrder = new HashMap<>();
+    private final HashMap<UUID, Set<String>> holdStrobeHolders = new HashMap<>();
+    private long revision;
+
+    public FixtureManager(ShowDocument document) {
+        this.document = document;
+        if (document.controllers == null) document.controllers = new LinkedHashMap<>();
+        if (document.stages == null) document.stages = new ArrayList<>();
+        if (document.stageControllers == null) document.stageControllers = new LinkedHashMap<>();
+        document.stages.removeIf(s -> s == null || s.id() == null);
+        Set<String> validStages = new HashSet<>();
+        for (var s : document.stages) {
+            String sid = s.id().toString();
+            validStages.add(sid);
+            ensureStageControllers(sid);
+        }
+        document.stageControllers.keySet().retainAll(validStages);
+        for (var kind : LIGHT_KINDS) {
+            var existing = document.controllers.get(kind);
+            document.controllers.put(kind, existing == null ? ControllerState.defaults() : existing.normalized());
+        }
+        for (var record : document.fixtures) {
+            if (record.id == null || record.state == null) throw new IllegalArgumentException("show.json: fixture");
+            if ("wash".equals(record.kind)) record.kind = "q7";
+            if (record.group == null) record.group = "";
+            record.stageId = (record.stageId != null && validStages.contains(record.stageId)) ? record.stageId : "";
+            if (!"wall".equals(record.mount) && !"ceiling".equals(record.mount)) record.mount = "floor";
+            if (!"top".equals(record.slot) && !"middle".equals(record.slot)) record.slot = "bottom";
+            record.loaded = false;
+            record.holdStrobe = false;
+            record.instantSwitch = false;
+            record.followActive = false;
+            record.followSuppressed = false;
+            record.followPan = 0;
+            record.followTilt = 0;
+            record.followLength = 0;
+            record.followRevision = 0;
+            record.lastBroadcastFollowTarget = null;
+            fixtures.put(record.id, record);
+            revision = Math.max(revision, record.state.revision());
+        }
+        for (var group : document.groups) {
+            for (var memberId : group.fixtures()) {
+                var record = fixtures.get(memberId);
+                if (record != null && record.group.isEmpty()) record.group = group.name();
+            }
+        }
+        long start = System.currentTimeMillis();
+        for (var record : fixtures.values()) {
+            var norm = record.state.normalized(record.type());
+            record.setState(norm.withEffect(norm.effect().restart(start), ++revision));
+        }
+        reassignSequences(false);
+        pruneControllers();
+        recomputeFlow(false);
+        sync();
+    }
+
+    public List<FixtureRecord> placements() { return document.fixtures; }
+    public Collection<FixtureRecord> all() { return fixtures.values().stream().filter(this::emitsLight).toList(); }
+    public boolean emitsLight(FixtureRecord record) { return record.type().emitsLight(); }
+
+    public ControllerState controller(String kind) {
+        String key = normalizeKind(kind);
+        return document.controllers.computeIfAbsent(key, ignored -> ControllerState.defaults());
+    }
+
+    public Map<String, ControllerState> controllers() { return document.controllers; }
+
+    public Map<String, Map<String, ControllerState>> stageControllers() { return document.stageControllers; }
+
+    public void ensureStageControllers(String stageId) {
+        if (stageId == null || stageId.isEmpty()) return;
+        var map = document.stageControllers.computeIfAbsent(stageId, ignored -> new LinkedHashMap<>());
+        for (var kind : LIGHT_KINDS) {
+            var existing = map.get(kind);
+            map.put(kind, existing == null ? ControllerState.defaults() : existing.normalized());
+        }
+    }
+
+    public void removeStageControllers(String stageId) {
+        if (stageId == null || stageId.isEmpty()) return;
+        document.stageControllers.remove(stageId);
+    }
+
+    public ControllerState controller(String stageId, String kind) {
+        String key = normalizeKind(kind);
+        if (stageId == null || stageId.isEmpty()) return ControllerState.defaults();
+        ensureStageControllers(stageId);
+        return document.stageControllers.get(stageId).get(key);
+    }
+
+    public void updateController(String stageId, String kind, UnaryOperator<ControllerState> operator) {
+        if (stageId == null || stageId.isEmpty()) throw new IllegalArgumentException("stage_not_found");
+        String key = normalizeKind(kind);
+        var updated = operator.apply(controller(stageId, key)).normalized();
+        var validMembers = updated.carouselMembers().stream()
+                .filter(id -> {
+                    var rec = fixtures.get(id);
+                    return rec != null && rec.kind.equals(key) && stageId.equals(rec.stageId);
+                }).distinct().toList();
+        document.stageControllers.get(stageId).put(key,
+                updated.withCarousel(updated.carouselEnabled(), updated.carouselTicks(), validMembers));
+        touchStageKind(stageId, key);
+    }
+
+    public void updateController(String kind, UnaryOperator<ControllerState> operator) {
+        String key = normalizeKind(kind);
+        var updated = operator.apply(controller(key)).normalized();
+        var validMembers = updated.carouselMembers().stream()
+                .filter(id -> {
+                    var rec = fixtures.get(id);
+                    return rec != null && rec.kind.equals(key);
+                }).distinct().toList();
+        document.controllers.put(key, updated.withCarousel(updated.carouselEnabled(), updated.carouselTicks(), validMembers));
+        touchKind(key);
+    }
+
+    public List<FixtureRecord> inStage(String stageId) {
+        if (stageId == null || stageId.isEmpty()) return List.of();
+        return fixtures.values().stream()
+                .filter(f -> emitsLight(f) && stageId.equals(f.stageId))
+                .toList();
+    }
+
+    public int countInStage(String stageId) {
+        if (stageId == null || stageId.isEmpty()) return 0;
+        int count = 0;
+        for (var f : fixtures.values()) {
+            if (emitsLight(f) && stageId.equals(f.stageId)) count++;
+        }
+        return count;
+    }
+
+    public BindOutcome bindStage(UUID fixtureId, String stageId) {
+        var record = require(fixtureId);
+        if (stageId == null || stageId.isEmpty()) throw new IllegalArgumentException("invalid");
+        String prev = record.stageId == null ? "" : record.stageId;
+        if (stageId.equals(prev)) {
+            return new BindOutcome(BindStatus.ALREADY_BOUND, prev);
+        }
+        record.stageId = stageId;
+        pruneControllers();
+        reassignSequences(true);
+        recomputeFlow(true);
+        record.setState(record.state.revised(++revision));
+        sync();
+        return new BindOutcome(prev.isEmpty() ? BindStatus.BOUND : BindStatus.TRANSFERRED, prev);
+    }
+
+    public String unbindFixture(UUID fixtureId) {
+        var record = require(fixtureId);
+        String prev = record.stageId == null ? "" : record.stageId;
+        if (prev.isEmpty()) return "";
+        record.stageId = "";
+        holdStrobeHolders.remove(record.id);
+        record.holdStrobe = false;
+        record.instantSwitch = true;
+        record.setState(record.state.withEnabled(false, ++revision));
+        pruneControllers();
+        reassignSequences(true);
+        recomputeFlow(true);
+        sync();
+        return prev;
+    }
+
+    public int unbindStage(String stageId) {
+        if (stageId == null || stageId.isEmpty()) return 0;
+        int count = 0;
+        for (var record : fixtures.values()) {
+            if (stageId.equals(record.stageId)) {
+                record.stageId = "";
+                holdStrobeHolders.remove(record.id);
+                record.holdStrobe = false;
+                record.instantSwitch = true;
+                record.setState(record.state.withEnabled(false, ++revision));
+                count++;
+            }
+        }
+        removeStageControllers(stageId);
+        pruneControllers();
+        reassignSequences(true);
+        recomputeFlow(true);
+        sync();
+        return count;
+    }
+
+    public void touchStageKind(String stageId, String kind) {
+        if (stageId == null || stageId.isEmpty()) return;
+        String key = normalizeKind(kind);
+        for (var record : fixtures.values()) {
+            if (stageId.equals(record.stageId) && record.kind.equals(key)) {
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    public void setHoldStrobe(List<UUID> ids, boolean on) {
+        setHoldStrobe("", ids, on);
+    }
+
+    public void setHoldStrobe(String sessionId, List<UUID> ids, boolean on) {
+        if (ids == null || ids.isEmpty()) return;
+        String owner = (sessionId == null || sessionId.isBlank()) ? "_global" : sessionId;
+        for (var id : ids) {
+            var record = fixtures.get(id);
+            if (record == null || !emitsLight(record)) continue;
+            if (on) {
+                holdStrobeHolders.computeIfAbsent(id, ignored -> new HashSet<>()).add(owner);
+            } else {
+                var holders = holdStrobeHolders.get(id);
+                if (holders != null) {
+                    holders.remove(owner);
+                    if (holders.isEmpty()) holdStrobeHolders.remove(id);
+                }
+            }
+            boolean nextHold = holdStrobeHolders.containsKey(id);
+            if (record.holdStrobe != nextHold) {
+                record.holdStrobe = nextHold;
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    public void clearHoldStrobe(UUID id) {
+        holdStrobeHolders.remove(id);
+        var record = fixtures.get(id);
+        if (record != null && record.holdStrobe) {
+            record.holdStrobe = false;
+            record.setState(record.state.revised(++revision));
+        }
+    }
+
+    public void clearHoldStrobes() {
+        holdStrobeHolders.clear();
+        for (var record : fixtures.values()) {
+            if (record.holdStrobe) {
+                record.holdStrobe = false;
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    public void clearHoldStrobes(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return;
+        var it = holdStrobeHolders.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            var holders = entry.getValue();
+            if (!holders.remove(sessionId) || !holders.isEmpty()) continue;
+            it.remove();
+            var record = fixtures.get(entry.getKey());
+            if (record != null && record.holdStrobe) {
+                record.holdStrobe = false;
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    public void updateFollowTargets() {
+        if (Bukkit.getServer() == null) {
+            updateFollowTargets(List.of());
+            return;
+        }
+        var online = Bukkit.getOnlinePlayers();
+        var targets = new ArrayList<PlayerTarget>(online.size());
+        for (var player : online) {
+            var loc = player.getLocation();
+            var world = player.getWorld();
+            if (world == null) continue;
+            targets.add(new PlayerTarget(player.getName(), world.getKey().toString(),
+                    loc.getX(), loc.getY(), loc.getZ(), player.getHeight()));
+        }
+        updateFollowTargets(targets);
+    }
+
+    public void updateFollowTargets(Collection<PlayerTarget> onlinePlayers) {
+        var byName = new HashMap<String, PlayerTarget>(Math.max(4, onlinePlayers.size() * 2));
+        for (var player : onlinePlayers) {
+            if (player != null && player.name() != null && !player.name().isEmpty()) {
+                byName.put(player.name().toLowerCase(Locale.ROOT), player);
+            }
+        }
+        for (var record : fixtures.values()) {
+            if (record.type() != FixtureKind.FOLLOW) continue;
+            String target = record.state.followTarget();
+            if (target == null || target.isEmpty()) {
+                if (record.followActive || record.followSuppressed) {
+                    record.followActive = false;
+                    record.followSuppressed = false;
+                    record.followRevision = ++revision;
+                }
+                continue;
+            }
+            if (!record.loaded) continue;
+            var player = byName.get(target.toLowerCase(Locale.ROOT));
+            if (player == null || !Objects.equals(player.dimension(), record.dimension)) {
+                if (!record.followSuppressed || record.followActive) {
+                    record.followSuppressed = true;
+                    record.followActive = false;
+                    record.followRevision = ++revision;
+                }
+                continue;
+            }
+            double[] pivot = emitterPivot(record);
+            double vx = player.x() - pivot[0];
+            double vy = (player.y() + player.height() * 0.52) - pivot[1];
+            double vz = player.z() - pivot[2];
+            double dist = Math.sqrt(vx * vx + vy * vy + vz * vz);
+            if (!Double.isFinite(dist) || dist > FOLLOW_MAX_RANGE) {
+                if (!record.followSuppressed || record.followActive) {
+                    record.followSuppressed = true;
+                    record.followActive = false;
+                    record.followRevision = ++revision;
+                }
+                continue;
+            }
+            double[] angles = aimPanTilt(record.facing, vx, vy, vz);
+            double pan = angles[0];
+            double tilt = angles[1];
+            double effLen = Math.clamp(Math.max(record.state.length(), dist + 8.0), 1.0, 64.0);
+            boolean changed = record.followSuppressed || !record.followActive
+                    || Math.abs(wrap180(pan - record.followPan)) > 0.15
+                    || Math.abs(tilt - record.followTilt) > 0.15
+                    || Math.abs(effLen - record.followLength) > 0.25;
+            if (changed) {
+                record.followSuppressed = false;
+                record.followActive = true;
+                record.followPan = pan;
+                record.followTilt = tilt;
+                record.followLength = effLen;
+                record.followRevision = ++revision;
+            }
+        }
+    }
+
+    public static double[] emitterPivot(FixtureRecord record) {
+        double py = switch (record.mount == null ? "floor" : record.mount) {
+            case "ceiling" -> record.y + (1.0 - FOLLOW_PIVOT_Y);
+            case "wall" -> record.y + 0.5;
+            default -> record.y + FOLLOW_PIVOT_Y;
+        };
+        return new double[]{record.x + 0.5, py, record.z + 0.5};
+    }
+
+    public static double[] aimPanTilt(String facing, double vx, double vy, double vz) {
+        double dist = Math.sqrt(vx * vx + vy * vy + vz * vz);
+        double horiz = Math.hypot(vx, vz);
+        double tilt = dist > 1e-5 ? Math.clamp(Math.toDegrees(Math.atan2(vy, horiz)), -90.0, 90.0) : 0.0;
+        double baseFacingYaw = baseFacingYaw(facing);
+        double worldYaw = horiz > 1e-5 ? Math.toDegrees(Math.atan2(vx, -vz)) : baseFacingYaw;
+        double pan = wrap180(worldYaw - baseFacingYaw);
+        return new double[]{pan, tilt};
+    }
+
+    public static double wrap180(double deg) {
+        if (!Double.isFinite(deg)) return 0.0;
+        double wrapped = ((deg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+        return Math.clamp(wrapped, -180.0, 180.0);
+    }
+
+    private static double baseFacingYaw(String facing) {
+        if (facing == null) return 0.0;
+        return switch (facing) {
+            case "east" -> 90.0;
+            case "south" -> 180.0;
+            case "west" -> 270.0;
+            default -> 0.0;
+        };
+    }
+
+    public LightingState renderState(FixtureRecord record) {
+        var controller = controller(record.stageId, record.kind);
+        int delay = record.seq * controller.groupDelay();
+        int slot = -1, count = 0;
+        if (controller.carouselEnabled()) {
+            var members = controller.carouselMembers();
+            int idx = members.indexOf(record.id);
+            if (idx >= 0 && !members.isEmpty()) {
+                slot = idx;
+                count = members.size();
+            }
+        }
+        var flowPos = flowOrder.get(record.id);
+        int fSlot = flowPos == null ? 0 : flowPos.slot();
+        int fCount = flowPos == null ? 0 : flowPos.count();
+        var effect = record.state.effect().withRuntime(record.holdStrobe, delay, slot, count, controller.carouselTicks(), fSlot, fCount, record.instantSwitch);
+        long effRev = Math.max(record.state.revision(), record.followRevision);
+        if (record.type() == FixtureKind.FOLLOW && record.state.followTarget() != null && !record.state.followTarget().isEmpty()) {
+            if (record.followSuppressed) {
+                return record.state.withFollowRuntime(false, record.state.pan(), record.state.tilt(), record.state.length(), effect, effRev);
+            }
+            if (record.followActive) {
+                return record.state.withFollowRuntime(record.state.enabled(), record.followPan, record.followTilt, record.followLength, effect.fixedForward(), effRev);
+            }
+        }
+        return record.state.withEffect(effect, effRev);
+    }
+
+    public FixtureRecord add(FixtureKind kind, String world, int x, int y, int z, String facing, int limit) {
+        return add(kind, world, x, y, z, facing, false, "floor", "bottom", limit);
+    }
+
+    public FixtureRecord add(FixtureKind kind, String world, int x, int y, int z, String facing,
+                             boolean vertical, String mount, String slot, int limit) {
+        if (fixtures.size() >= limit) throw new IllegalArgumentException("fixture_limit");
+        if (at(world, x, y, z) != null) throw new IllegalArgumentException("occupied");
+        var record = new FixtureRecord(UUID.randomUUID(), world, x, y, z, kind, facing);
+        record.vertical = vertical && kind.supportsVertical();
+        record.mount = kind.supportsMount() ? FixtureWorld.normalizeMount(mount) : "floor";
+        record.slot = kind == FixtureKind.LINE && ("top".equals(slot) || "middle".equals(slot)) ? slot : "bottom";
+        long now = System.currentTimeMillis();
+        record.setState(record.state.withEffect(record.state.effect().restart(now), ++revision));
+        fixtures.put(record.id, record);
+        reassignSequences(true);
+        recomputeFlow(true);
+        sync();
+        return record;
+    }
+
+    public FixtureRecord at(String world, int x, int y, int z) {
+        return fixtures.values().stream().filter(f -> f.dimension.equals(world) && dev.cloudfl4re.monokit.model.FixtureFootprint.contains(f, x, y, z)).findFirst().orElse(null);
+    }
+
+    public FixtureRecord placement(UUID id) { return fixtures.get(id); }
+
+    public FixtureRecord require(UUID id) {
+        var record = fixtures.get(id);
+        if (record == null || !emitsLight(record)) throw new IllegalArgumentException("not_found");
+        return record;
+    }
+
+    public boolean contains(UUID id) { var f = fixtures.get(id); return f != null && emitsLight(f); }
+    public void set(UUID id, LightingState state) {
+        var record = require(id);
+        boolean flowChanged = record.state.effect().flow() != state.effect().flow();
+        record.setState(state.revised(++revision));
+        if (flowChanged) recomputeFlow(true);
+    }
+
+    public void setBatch(Map<UUID, LightingState> updates) {
+        if (updates == null || updates.isEmpty()) return;
+        boolean anyFlowChanged = false;
+        for (var entry : updates.entrySet()) {
+            var record = require(entry.getKey());
+            var next = entry.getValue();
+            if (record.state.effect().flow() != next.effect().flow()) {
+                anyFlowChanged = true;
+            }
+            record.setState(next.revised(++revision));
+        }
+        if (anyFlowChanged) recomputeFlow(true);
+    }
+
+    public void setGroup(UUID id, String group) {
+        var record = require(id);
+        String trimmed = group == null ? "" : group.trim();
+        if (trimmed.length() > 32) throw new IllegalArgumentException("invalid");
+        if (!Objects.equals(record.group, trimmed)) {
+            record.group = trimmed;
+            recomputeFlow(true);
+        }
+    }
+
+    public void setGroupBatch(Collection<UUID> ids, String group) {
+        String trimmed = group == null ? "" : group.trim();
+        if (trimmed.length() > 32) throw new IllegalArgumentException("invalid");
+        var targets = new ArrayList<FixtureRecord>(ids.size());
+        for (var id : ids) targets.add(require(id));
+        boolean changed = false;
+        for (var record : targets) {
+            if (!Objects.equals(record.group, trimmed)) {
+                record.group = trimmed;
+                changed = true;
+            }
+        }
+        if (changed) recomputeFlow(true);
+    }
+
+    public void remove(UUID id) {
+        if (fixtures.remove(id) != null) {
+            holdStrobeHolders.remove(id);
+            document.groups.replaceAll(group -> new dev.cloudfl4re.monokit.model.FixtureGroup(
+                    group.id(), group.name(), group.fixtures().stream().filter(value -> !value.equals(id)).toList()));
+            pruneControllers();
+            reassignSequences(true);
+            recomputeFlow(true);
+            revision++;
+            sync();
+        }
+    }
+
+    public void touchKind(String kind) {
+        String key = normalizeKind(kind);
+        for (var record : fixtures.values()) {
+            if (record.kind.equals(key)) {
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    private void reassignSequences(boolean bumpAffected) {
+        var counts = new LinkedHashMap<String, Integer>();
+        for (var record : fixtures.values()) {
+            if (!emitsLight(record)) continue;
+            int prevSeq = record.seq;
+            String sid = record.stageId == null ? "" : record.stageId;
+            int nextSeq;
+            if (sid.isEmpty()) {
+                nextSeq = 0;
+            } else {
+                String seqKey = sid + "\0" + record.kind;
+                nextSeq = counts.getOrDefault(seqKey, 0);
+                counts.put(seqKey, nextSeq + 1);
+            }
+            record.seq = nextSeq;
+            if (bumpAffected && prevSeq != nextSeq && !sid.isEmpty() && controller(sid, record.kind).groupDelay() > 0) {
+                record.setState(record.state.revised(++revision));
+            }
+        }
+    }
+
+    private void pruneControllers() {
+        for (var entry : document.stageControllers.entrySet()) {
+            String sid = entry.getKey();
+            var map = entry.getValue();
+            if (map == null) continue;
+            for (var kind : LIGHT_KINDS) {
+                var current = map.computeIfAbsent(kind, ignored -> ControllerState.defaults());
+                var filtered = current.carouselMembers().stream()
+                        .filter(id -> {
+                            var rec = fixtures.get(id);
+                            return rec != null && rec.kind.equals(kind) && sid.equals(rec.stageId);
+                        }).toList();
+                if (filtered.size() != current.carouselMembers().size()) {
+                    map.put(kind, current.withCarousel(current.carouselEnabled(), current.carouselTicks(), filtered));
+                }
+            }
+        }
+        for (var kind : LIGHT_KINDS) {
+            var current = controller(kind);
+            var filtered = current.carouselMembers().stream().filter(fixtures::containsKey).toList();
+            if (filtered.size() != current.carouselMembers().size()) {
+                document.controllers.put(kind, current.withCarousel(current.carouselEnabled(), current.carouselTicks(), filtered));
+            }
+        }
+    }
+
+    private void recomputeFlow(boolean bumpAffected) {
+        var buckets = new LinkedHashMap<String, ArrayList<FixtureRecord>>();
+        for (var record : fixtures.values()) {
+            if (!emitsLight(record) || !record.state.effect().flow()) continue;
+            String sid = record.stageId == null ? "" : record.stageId;
+            if (sid.isEmpty()) continue;
+            String group = record.group == null ? "" : record.group;
+            String key = sid + "\0" + record.kind + "\0" + record.dimension + "\0" + group;
+            buckets.computeIfAbsent(key, ignored -> new ArrayList<>()).add(record);
+        }
+        var next = new HashMap<UUID, FlowPos>();
+        for (var members : buckets.values()) {
+            int n = members.size();
+            if (n == 1) {
+                next.put(members.get(0).id, new FlowPos(0, 1));
+                continue;
+            }
+            double cx = 0, cy = 0, cz = 0;
+            int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+            int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+            int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+            for (var r : members) {
+                cx += r.x; cy += r.y; cz += r.z;
+                if (r.x < minX) minX = r.x; if (r.x > maxX) maxX = r.x;
+                if (r.y < minY) minY = r.y; if (r.y > maxY) maxY = r.y;
+                if (r.z < minZ) minZ = r.z; if (r.z > maxZ) maxZ = r.z;
+            }
+            cx /= n; cy /= n; cz /= n;
+            double sxx = 0, sxy = 0, sxz = 0, syy = 0, syz = 0, szz = 0;
+            for (var r : members) {
+                double dx = r.x - cx, dy = r.y - cy, dz = r.z - cz;
+                sxx += dx * dx; sxy += dx * dy; sxz += dx * dz;
+                syy += dy * dy; syz += dy * dz; szz += dz * dz;
+            }
+            int spanX = maxX - minX, spanY = maxY - minY, spanZ = maxZ - minZ;
+            double ax, ay, az;
+            if (spanX >= spanY && spanX >= spanZ) { ax = 1; ay = 0; az = 0; }
+            else if (spanZ >= spanY) { ax = 0; ay = 0; az = 1; }
+            else { ax = 0; ay = 1; az = 0; }
+            for (int iter = 0; iter < 8; iter++) {
+                double nx = sxx * ax + sxy * ay + sxz * az;
+                double ny = sxy * ax + syy * ay + syz * az;
+                double nz = sxz * ax + syz * ay + szz * az;
+                double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (len < 1e-9) break;
+                ax = nx / len; ay = ny / len; az = nz / len;
+            }
+            if (Math.abs(ax) >= Math.abs(ay) && Math.abs(ax) >= Math.abs(az)) {
+                if (ax < 0) { ax = -ax; ay = -ay; az = -az; }
+                if (ax >= 0.82) { ax = 1; ay = 0; az = 0; }
+            } else if (Math.abs(az) >= Math.abs(ay)) {
+                if (az < 0) { ax = -ax; ay = -ay; az = -az; }
+                if (az >= 0.82) { ax = 0; ay = 0; az = 1; }
+            } else {
+                if (ay < 0) { ax = -ax; ay = -ay; az = -az; }
+                if (ay >= 0.82) { ax = 0; ay = 1; az = 0; }
+            }
+            double[] proj = new double[n];
+            double minP = Double.POSITIVE_INFINITY, maxP = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < n; i++) {
+                var r = members.get(i);
+                double p = r.x * ax + r.y * ay + r.z * az;
+                proj[i] = p;
+                if (p < minP) minP = p;
+                if (p > maxP) maxP = p;
+            }
+            double totalSpan = maxP - minP;
+            if (totalSpan < 1e-4) {
+                for (var r : members) next.put(r.id, new FlowPos(0, 1));
+                continue;
+            }
+            double[] sorted = proj.clone();
+            java.util.Arrays.sort(sorted);
+            var gaps = new ArrayList<Double>();
+            double prevUnique = sorted[0];
+            for (int i = 1; i < n; i++) {
+                double diff = sorted[i] - prevUnique;
+                if (diff > 0.25) {
+                    gaps.add(diff);
+                    prevUnique = sorted[i];
+                }
+            }
+            double step = 1.0;
+            if (!gaps.isEmpty()) {
+                gaps.sort(Double::compareTo);
+                step = Math.max(0.5, gaps.get(gaps.size() / 2));
+            }
+            int count = Math.clamp((int) Math.round(totalSpan / step) + 1, 2, 2047);
+            double normStep = totalSpan / (count - 1);
+            for (int i = 0; i < n; i++) {
+                int slot = Math.clamp((int) Math.round((proj[i] - minP) / normStep), 0, count - 1);
+                next.put(members.get(i).id, new FlowPos(slot, count));
+            }
+        }
+        if (bumpAffected) {
+            for (var record : fixtures.values()) {
+                if (!emitsLight(record)) continue;
+                var prev = flowOrder.get(record.id);
+                var cur = next.get(record.id);
+                if (!Objects.equals(prev, cur)) {
+                    record.setState(record.state.revised(++revision));
+                }
+            }
+        }
+        flowOrder.clear();
+        flowOrder.putAll(next);
+    }
+
+    public static String normalizeKind(String kind) {
+        if (kind == null) throw new IllegalArgumentException("invalid");
+        String key = kind.trim().toLowerCase(Locale.ROOT);
+        if (!LIGHT_KINDS.contains(key)) throw new IllegalArgumentException("invalid");
+        return key;
+    }
+
+    public long revision() { return revision; }
+    private void sync() { document.fixtures = List.copyOf(fixtures.values()); }
+    public enum BindStatus { BOUND, TRANSFERRED, ALREADY_BOUND }
+    public record BindOutcome(BindStatus status, String previousStageId) {}
+    private record FlowPos(int slot, int count) {}
+    public record PlayerTarget(String name, String dimension, double x, double y, double z, double height) {}
+}

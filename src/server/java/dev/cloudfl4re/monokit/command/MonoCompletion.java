@@ -1,0 +1,26 @@
+package dev.cloudfl4re.monokit.command;
+
+import dev.cloudfl4re.monokit.model.FixtureKind;
+import java.util.List;
+import java.util.Locale;
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+
+public final class MonoCompletion implements TabCompleter {
+    @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args){
+        if(!sender.hasPermission("monokit.admin"))return List.of();
+        List<String> values=List.of();
+        if(args.length==1)values=List.of("status","reload","give","place","console");
+        else if(args.length==2&&args[0].equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==2&&args[0].equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","wrench");}
+        else if(args.length==2&&args[0].equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner");}
+        else if(args.length==3&&args[0].equals("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==3&&args[0].equals("place"))values=Bukkit.getWorlds().stream().map(org.bukkit.World::getName).toList();
+        else if(args.length==4&&args[0].equals("give"))values=List.of("1","8","16","64");
+        else if(args.length>=4&&args.length<=6&&args[0].equals("place")&&sender instanceof org.bukkit.entity.Player player){var pos=player.getLocation();values=List.of(Integer.toString(args.length==4?pos.getBlockX():args.length==5?pos.getBlockY():pos.getBlockZ()));}
+        else if(args.length==7&&args[0].equals("place"))values=List.of("truss","truss_1","truss_2","truss_3").contains(args[1].toLowerCase(Locale.ROOT))?List.of("north","east","south","west","up","down"):List.of("north","east","south","west");
+        String prefix=args[args.length-1].toLowerCase(Locale.ROOT);return values.stream().filter(v -> v.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+    }
+}

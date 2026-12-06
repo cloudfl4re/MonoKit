@@ -1,0 +1,13 @@
+websocket:
+  bind: 0.0.0.0
+  port: 2500
+  public-url: ws://127.0.0.1:2500/ws
+  secret: ""
+udp:
+  bind: 0.0.0.0
+  port: 2300
+  public-host: ""
+  public-port: 2300
+fixtures:
+  view-range: 128
+  limit: 4096

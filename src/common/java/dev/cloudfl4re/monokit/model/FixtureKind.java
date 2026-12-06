@@ -1,0 +1,47 @@
+package dev.cloudfl4re.monokit.model;
+
+public enum FixtureKind {
+    PROFILE(12), FOLLOW(10), LASER(0.5), Q7(35), LINE(12),
+    TRUSS_1(0), TRUSS_2(0), TRUSS_3(0), TRUSS(0), TRUSS_CORNER(0), TRUSS_VERTICAL(0);
+
+    private final double angle;
+
+    FixtureKind(double angle) {
+        this.angle = angle;
+    }
+
+    public LightingState defaults() {
+        if (this == LASER) {
+            return new LightingState(false, 0x00ff44, 0.85, 0, 0, angle, 24,
+                    7, 60, 0, 0.0625, false, EffectSpec.none(), 0, "");
+        }
+        if (this == FOLLOW) {
+            return new LightingState(false, 0xffffff, 0.85, 0, 0, angle, 36,
+                    1, 60, 0, 0.0625, false, EffectSpec.none(), 0, "");
+        }
+        return new LightingState(false, 0xffffff, 0.8, 0, 0, angle, 28,
+                1, 60, 0, 0.0625, false, EffectSpec.none(), 0, "");
+    }
+
+    public boolean isStraightTruss() {
+        return this == TRUSS_1 || this == TRUSS_2 || this == TRUSS_3 || this == TRUSS || this == TRUSS_VERTICAL;
+    }
+    public boolean isTruss() { return isStraightTruss() || this == TRUSS_CORNER; }
+    public int trussLength() {
+        return switch (this) {
+            case TRUSS_1 -> 1;
+            case TRUSS_2 -> 2;
+            case TRUSS_3 -> 3;
+            case TRUSS, TRUSS_VERTICAL -> 4;
+            default -> 1;
+        };
+    }
+    public boolean emitsLight() { return !isTruss(); }
+    public boolean hasBlockItem() { return this != TRUSS_VERTICAL; }
+    public boolean emitsBeam() { return this == PROFILE || this == FOLLOW || this == LASER; }
+    public boolean isSpotlight() { return this == PROFILE || this == FOLLOW; }
+    public boolean supportsFollow() { return this == FOLLOW; }
+    public boolean hasFixedFacing() { return this == Q7 || this == LINE; }
+    public boolean supportsVertical() { return this == Q7 || this == LINE; }
+    public boolean supportsMount() { return emitsLight() || this == TRUSS_CORNER; }
+}

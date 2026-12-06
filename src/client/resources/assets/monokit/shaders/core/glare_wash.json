@@ -1,0 +1,11 @@
+{
+  "vertex": "monokit:glare_light",
+  "fragment": "monokit:glare_wash",
+  "samplers": [],
+  "uniforms": [
+    {"name":"ColorModulator","type":"float","count":4,"values":[1,1,1,1]},
+    {"name":"LightScreen","type":"float","count":2,"values":[0,0]},
+    {"name":"ScreenAspect","type":"float","count":1,"values":[1]},
+    {"name":"WashColor","type":"float","count":4,"values":[0,0,0,1]}
+  ]
+}

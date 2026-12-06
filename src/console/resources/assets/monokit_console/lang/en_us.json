@@ -1,0 +1,5 @@
+{
+  "key.monokit_console.open": "Open lighting console",
+  "key.categories.monokit": "MonoKit",
+  "message.monokit_console.failed": "Console could not open: %s"
+}

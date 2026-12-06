@@ -1,0 +1,38 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0"
+
+[[mods]]
+modId="monokit_console"
+version="${mod_version}"
+displayName="MonoKit Console"
+authors="cloudfl4re, FunnierStation"
+description='''MonoKit 独立客户端灯光控台模组，支持多开控台与 3D 世界面板。仅安装于操作员客户端，无需装入服务端 mods。'''
+
+[[dependencies.monokit_console]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.251]"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.monokit_console]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.monokit_console]]
+modId="arcworld"
+type="required"
+versionRange="[1.0.0,)"
+ordering="AFTER"
+side="CLIENT"
+
+[[dependencies.monokit_console]]
+modId="monokit"
+type="optional"
+versionRange="[0,)"
+ordering="AFTER"
+side="CLIENT"

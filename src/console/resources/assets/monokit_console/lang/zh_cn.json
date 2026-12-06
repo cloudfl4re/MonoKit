@@ -1,0 +1,5 @@
+{
+  "key.monokit_console.open": "打开灯光控台",
+  "key.categories.monokit": "MonoKit",
+  "message.monokit_console.failed": "控台加载失败：%s"
+}

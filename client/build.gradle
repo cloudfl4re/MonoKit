@@ -1,0 +1,21 @@
+apply plugin: 'net.neoforged.moddev'
+base.archivesName = 'MonoKit'
+sourceSets.main.java.srcDir(rootProject.file('src/items/java'))
+dependencies {
+    compileOnly files(rootProject.file('lib/api/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar'))
+}
+neoForge {
+    version = project.neo_version
+    mods { monokit { sourceSet(sourceSets.main) } }
+    runs {
+        client {
+            client()
+            gameDirectory = rootProject.file('run-client')
+        }
+    }
+}
+tasks.named('processResources') {
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(mod_version: project.mod_version)
+    }
+}

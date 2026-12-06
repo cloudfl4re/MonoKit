@@ -1,0 +1,31 @@
+package dev.cloudfl4re.monokit.command;
+
+import dev.cloudfl4re.monokit.server.ServerRuntime;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+
+public final class MonoCommand implements CommandExecutor {
+    private final ServerRuntime runtime;
+    private final GiveCommand give;
+    private final PlaceCommand place;
+    private final ConsoleCommand console;
+    public MonoCommand(ServerRuntime runtime){this.runtime=runtime;give=new GiveCommand(runtime);place=new PlaceCommand(runtime);console=new ConsoleCommand(runtime);}
+    @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] args){
+        if(!CommandAccess.allowed(sender,runtime))return true;
+        try{
+            switch(args.length==0?"help":args[0].toLowerCase(java.util.Locale.ROOT)){
+                case "status" -> runtime.status(sender);
+                case "reload" -> runtime.reload(sender);
+                case "give" -> give.execute(sender,args);
+                case "place" -> place.execute(sender,args);
+                case "console" -> console.execute(sender,args);
+                default -> runtime.message(sender,"usage");
+            }
+        }catch(IllegalArgumentException exception){
+            String key=exception.getMessage();
+            runtime.message(sender,java.util.Set.of("invalid","occupied","fixture_limit","chunk_unloaded","player_required","not_found").contains(key==null?"":key)?key:"invalid");
+        }
+        return true;
+    }
+}

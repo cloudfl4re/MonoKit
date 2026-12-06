@@ -1,0 +1,19 @@
+apply plugin: 'net.neoforged.moddev'
+base.archivesName = 'MonoKit-Console'
+sourceSets.main {
+    java.srcDirs = [rootProject.file('src/console/java')]
+    resources.srcDirs = [rootProject.file('src/console/resources')]
+}
+dependencies {
+    compileOnly project(':client')
+    implementation files(rootProject.fileTree('lib/client') { include '*.jar' })
+}
+neoForge {
+    version = project.neo_version
+    mods { monokit_console { sourceSet(sourceSets.main) } }
+}
+tasks.named('processResources') {
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(mod_version: project.mod_version)
+    }
+}

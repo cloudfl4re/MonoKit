@@ -1,0 +1,53 @@
+plugins {
+    id 'com.gradleup.shadow' version '9.2.2'
+}
+
+base.archivesName = 'MonoKit-Plugin'
+repositories { maven { url = 'https://repo.papermc.io/repository/maven-public/' } }
+configurations {
+    externalLibraries
+    compileOnly.extendsFrom externalLibraries
+}
+dependencies {
+    compileOnly files(rootProject.file('lib/api/paper-api-1.21.1.jar'))
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+    compileOnly 'net.md-5:bungeecord-chat:1.20-R0.2-deprecated+build.18'
+    compileOnly 'com.google.guava:guava:32.1.2-jre'
+    compileOnly 'org.joml:joml:1.10.5'
+    compileOnly 'io.netty:netty-codec-http:4.1.97.Final'
+    externalLibraries('io.netty:netty-codec-http:4.1.97.Final') { transitive = false }
+    externalLibraries('net.kyori:adventure-text-minimessage:4.17.0')
+    externalLibraries('net.kyori:adventure-text-serializer-legacy:4.17.0')
+    externalLibraries('net.kyori:adventure-text-serializer-gson:4.17.0') {
+        exclude group: 'com.google.code.gson'
+        exclude group: 'com.google.auto.service'
+    }
+}
+def libraryManifest = tasks.register('libraryManifest') {
+    inputs.files(configurations.externalLibraries)
+    outputs.file(layout.buildDirectory.file('generated/libraries/monokit-libraries.json'))
+    doLast {
+        def libraries = configurations.externalLibraries.resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+            def id = artifact.moduleVersion.id
+            [file: artifact.file.name, path: "lib/monokit/${artifact.file.name}", coordinates: "${id.group}:${id.name}:${id.version}"]
+        }.sort { it.path }
+        def output = outputs.files.singleFile
+        output.parentFile.mkdirs()
+        output.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(libraries))
+    }
+}
+tasks.named('processResources') {
+    dependsOn libraryManifest
+    exclude 'data/**'
+    filesMatching('plugin.yml') { expand(mod_version: project.mod_version) }
+    from(layout.buildDirectory.dir('generated/libraries'))
+    from(configurations.externalLibraries) { into 'lib/monokit' }
+}
+
+tasks.named('jar') { enabled = false }
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    configurations = []
+    relocate 'dev.cloudfl4re.monokit', 'dev.cloudfl4re.monokit.bukkit'
+}
+tasks.named('assemble') { dependsOn tasks.named('shadowJar') }

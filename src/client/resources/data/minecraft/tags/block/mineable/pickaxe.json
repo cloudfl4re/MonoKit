@@ -1,0 +1,15 @@
+{
+  "replace": false,
+  "values": [
+    "monokit:profile",
+    "monokit:follow",
+    "monokit:laser",
+    "monokit:q7",
+    "monokit:line",
+    "monokit:truss_1",
+    "monokit:truss_2",
+    "monokit:truss_3",
+    "monokit:truss",
+    "monokit:truss_corner"
+  ]
+}

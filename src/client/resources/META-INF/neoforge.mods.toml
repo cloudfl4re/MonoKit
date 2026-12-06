@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0"
+
+[[mods]]
+modId="monokit"
+version="${mod_version}"
+displayName="MonoKit"
+authors="cloudfl4re, FunnierStation"
+description='''MonoKit 舞台设备物品与客户端灯光显示。服务端与玩家客户端安装同一份模组，配合 Youer 插件使用；控台由独立客户端模组 MonoKit Console 提供。'''
+
+[[dependencies.monokit]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.251]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.monokit]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
