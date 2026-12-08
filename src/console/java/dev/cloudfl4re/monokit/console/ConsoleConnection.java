@@ -43,9 +43,13 @@ public final class ConsoleConnection implements AutoCloseable {
     private volatile long serverSharedVersion = -1;
     private volatile long sharedSavedAt = 0L;
     private volatile String sharedSavedBy = "";
+    private volatile String sharedLeaderSession = "";
+    private volatile int sharedSessionCount = 0;
     private volatile boolean hasReceivedState = false;
     private volatile boolean serverSupportsShared = false;
+    private volatile boolean serverSupportsSessionOrder = false;
     private volatile int sharedCount = 0;
+    private volatile int sharedRememberedCount = 0;
     private volatile boolean userEndpointOverride = false;
     private volatile String sessionId = "";
     private volatile String status = "disconnected";
@@ -135,9 +139,13 @@ public final class ConsoleConnection implements AutoCloseable {
     public long sharedConsolesVersion() { return sharedConsolesVersion.get(); }
     public long sharedSavedAt() { return sharedSavedAt; }
     public String sharedSavedBy() { return sharedSavedBy; }
+    public String sharedLeaderSession() { return sharedLeaderSession; }
+    public int sharedSessionCount() { return sharedSessionCount; }
     public boolean hasReceivedState() { return hasReceivedState; }
     public boolean serverSupportsShared() { return serverSupportsShared; }
+    public boolean serverSupportsSessionOrder() { return serverSupportsSessionOrder; }
     public int sharedCount() { return sharedCount; }
+    public int sharedRememberedCount() { return sharedRememberedCount; }
 
     public boolean hasResultsFor(int instanceId) {
         var queue = instanceResults.get(instanceId);
@@ -167,13 +175,18 @@ public final class ConsoleConnection implements AutoCloseable {
     }
 
     private void setSharedConsoles(String nextJson, long serverVer, long savedAt, String savedBy,
-                                   boolean received, boolean supportsShared, int count) {
+                                   String leaderSession, int sessionCount, boolean supportsSessionOrder,
+                                   boolean received, boolean supportsShared, int count, int rememberedCount) {
         serverSharedVersion = serverVer;
         sharedSavedAt = savedAt;
         sharedSavedBy = savedBy == null ? "" : savedBy;
+        sharedLeaderSession = leaderSession == null ? "" : leaderSession;
+        sharedSessionCount = Math.max(0, sessionCount);
+        serverSupportsSessionOrder = supportsSessionOrder;
         hasReceivedState = received;
         serverSupportsShared = supportsShared;
         sharedCount = Math.max(0, count);
+        sharedRememberedCount = Math.max(0, rememberedCount);
         sharedConsolesJson.set(nextJson);
         sharedConsolesVersion.incrementAndGet();
     }
@@ -323,7 +336,7 @@ public final class ConsoleConnection implements AutoCloseable {
         }
         sessionId = "";
         outgoing.clear();
-        setSharedConsoles("[]", -1, 0L, "", false, false, 0);
+        setSharedConsoles("[]", -1, 0L, "", "", 0, false, false, false, 0, 0);
         setStatus("auth_failed");
     }
 
@@ -335,7 +348,7 @@ public final class ConsoleConnection implements AutoCloseable {
         }
         sessionId = "";
         outgoing.clear();
-        setSharedConsoles("[]", -1, 0L, "", false, false, 0);
+        setSharedConsoles("[]", -1, 0L, "", "", 0, false, false, false, 0, 0);
         setStatus("invalid_response");
     }
 
@@ -347,7 +360,7 @@ public final class ConsoleConnection implements AutoCloseable {
         }
         sessionId = "";
         outgoing.clear();
-        setSharedConsoles("[]", -1, 0L, "", false, false, 0);
+        setSharedConsoles("[]", -1, 0L, "", "", 0, false, false, false, 0, 0);
         setStatus("connection_lost");
         scheduleReconnect(id);
     }
@@ -385,7 +398,7 @@ public final class ConsoleConnection implements AutoCloseable {
         }
         if (clearSnap) {
             setSnapshot("{}");
-            setSharedConsoles("[]", -1, 0L, "", false, false, 0);
+            setSharedConsoles("[]", -1, 0L, "", "", 0, false, false, false, 0, 0);
         }
         setStatus(nextStatus);
     }
@@ -535,12 +548,26 @@ public final class ConsoleConnection implements AutoCloseable {
                                         ? json.get("sharedSavedAt").getAsLong() : 0L;
                                 String sBy = json.has("sharedSavedBy") && json.get("sharedSavedBy").isJsonPrimitive()
                                         ? json.get("sharedSavedBy").getAsString() : "";
+                                boolean hasSessionOrder = json.has("sharedLeaderSession") && json.get("sharedLeaderSession").isJsonPrimitive();
+                                String leader = hasSessionOrder ? json.get("sharedLeaderSession").getAsString() : "";
+                                int sCount = json.has("sharedSessionCount") && json.get("sharedSessionCount").isJsonPrimitive()
+                                        ? json.get("sharedSessionCount").getAsInt() : 0;
                                 var arr = json.getAsJsonArray("sharedConsoles");
-                                if (sv != serverSharedVersion || sAt != sharedSavedAt || !hasReceivedState || !serverSupportsShared) {
-                                    setSharedConsoles(arr.toString(), sv, sAt, sBy, true, true, arr.size());
+                                int remCount = 0;
+                                for (var el : arr) {
+                                    if (!el.isJsonObject()) continue;
+                                    var obj = el.getAsJsonObject();
+                                    if (!obj.has("remembered") || (obj.get("remembered").isJsonPrimitive() && obj.get("remembered").getAsBoolean())) {
+                                        remCount++;
+                                    }
+                                }
+                                if (sv != serverSharedVersion || sAt != sharedSavedAt || !leader.equals(sharedLeaderSession)
+                                        || sCount != sharedSessionCount || hasSessionOrder != serverSupportsSessionOrder
+                                        || !hasReceivedState || !serverSupportsShared) {
+                                    setSharedConsoles(arr.toString(), sv, sAt, sBy, leader, sCount, hasSessionOrder, true, true, arr.size(), remCount);
                                 }
                             } else if (!hasReceivedState || serverSupportsShared) {
-                                setSharedConsoles("[]", 0L, 0L, "", true, false, 0);
+                                setSharedConsoles("[]", 0L, 0L, "", "", 0, false, true, false, 0, 0);
                             }
                             setSnapshot(value);
                         }

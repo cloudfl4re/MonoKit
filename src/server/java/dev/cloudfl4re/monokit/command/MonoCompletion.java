@@ -1,6 +1,5 @@
 package dev.cloudfl4re.monokit.command;
 
-import dev.cloudfl4re.monokit.model.FixtureKind;
 import java.util.List;
 import java.util.Locale;
 import org.bukkit.Bukkit;
@@ -12,15 +11,16 @@ public final class MonoCompletion implements TabCompleter {
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args){
         if(!sender.hasPermission("monokit.admin"))return List.of();
         List<String> values=List.of();
+        String sub=args.length>0?args[0].toLowerCase(Locale.ROOT):"";
         if(args.length==1)values=List.of("status","reload","give","place","console");
-        else if(args.length==2&&args[0].equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
-        else if(args.length==2&&args[0].equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","wrench");}
-        else if(args.length==2&&args[0].equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner");}
-        else if(args.length==3&&args[0].equals("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
-        else if(args.length==3&&args[0].equals("place"))values=Bukkit.getWorlds().stream().map(org.bukkit.World::getName).toList();
-        else if(args.length==4&&args[0].equals("give"))values=List.of("1","8","16","64");
-        else if(args.length>=4&&args.length<=6&&args[0].equals("place")&&sender instanceof org.bukkit.entity.Player player){var pos=player.getLocation();values=List.of(Integer.toString(args.length==4?pos.getBlockX():args.length==5?pos.getBlockY():pos.getBlockZ()));}
-        else if(args.length==7&&args[0].equals("place"))values=List.of("truss","truss_1","truss_2","truss_3").contains(args[1].toLowerCase(Locale.ROOT))?List.of("north","east","south","west","up","down"):List.of("north","east","south","west");
+        else if(args.length==2&&sub.equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==2&&sub.equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker","wrench");}
+        else if(args.length==2&&sub.equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker");}
+        else if(args.length==3&&sub.equals("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==3&&sub.equals("place"))values=Bukkit.getWorlds().stream().map(org.bukkit.World::getName).toList();
+        else if(args.length==4&&sub.equals("give"))values=List.of("1","8","16","64");
+        else if(args.length>=4&&args.length<=6&&sub.equals("place")&&sender instanceof org.bukkit.entity.Player player){var pos=player.getLocation();values=List.of(Integer.toString(args.length==4?pos.getBlockX():args.length==5?pos.getBlockY():pos.getBlockZ()));}
+        else if(args.length==7&&sub.equals("place"))values=List.of("truss","truss_1","truss_2","truss_3").contains(args[1].toLowerCase(Locale.ROOT))?List.of("north","east","south","west","up","down"):List.of("north","east","south","west");
         String prefix=args[args.length-1].toLowerCase(Locale.ROOT);return values.stream().filter(v -> v.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
 }

@@ -10,6 +10,9 @@
 | `monokit:line` | `Line_Pixel` | 1/136 | 16 |
 | `monokit:truss` | `Truss_Horizontal_Pixel` | 1/108 | 0 |
 | `monokit:truss_vertical` | `Truss_Vertical_Pixel` | 1/108 | 0 |
+| `monokit:short_speaker` | `Short_Speaker_Pixel` | 1/35 | 0 |
+| `monokit:long_speaker` | `Long_Speaker_Pixel` | 1/35 | 0 |
+| `monokit:stack_speaker` | `Stack_Speaker_Pixel` | 1/32 | 0 |
 
 ## 导出资源
 

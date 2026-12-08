@@ -38,6 +38,7 @@ def libraryManifest = tasks.register('libraryManifest') {
 }
 tasks.named('processResources') {
     dependsOn libraryManifest
+    inputs.property('mod_version', project.mod_version)
     exclude 'data/**'
     filesMatching('plugin.yml') { expand(mod_version: project.mod_version) }
     from(layout.buildDirectory.dir('generated/libraries'))

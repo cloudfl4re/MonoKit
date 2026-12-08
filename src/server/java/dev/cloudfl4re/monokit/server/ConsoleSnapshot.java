@@ -88,6 +88,8 @@ public final class ConsoleSnapshot {
         result.addProperty("sharedVersion", sharedConsoles.version());
         result.addProperty("sharedSavedAt", sharedConsoles.layoutSavedAt());
         result.addProperty("sharedSavedBy", sharedConsoles.layoutSavedBy());
+        result.addProperty("sharedLeaderSession", sharedConsoles.leaderSession());
+        result.addProperty("sharedSessionCount", sharedConsoles.activeSessionCount());
         result.add("sharedConsoles", sharedConsoles.toJsonArray());
         return result.toString();
     }

@@ -44,6 +44,9 @@ public final class BeamRenderer {
     private static int depthCopyW;
     private static int depthCopyH;
     private static int depthCopyFbo = -1;
+    private static int depthCopyInternalFormat = GL14.GL_DEPTH_COMPONENT24;
+    private static int depthCopyPixelType = GL11.GL_UNSIGNED_INT;
+    private static int depthCopyAllocatedFormat;
     private static boolean depthCopyFailed;
     private static boolean depthCopyVerified;
 
@@ -152,7 +155,6 @@ public final class BeamRenderer {
         int vpW = VIEWPORT_BUF[2];
         int vpH = VIEWPORT_BUF[3];
         if (vpW <= 0 || vpH <= 0) return false;
-        if (GL11.glGetInteger(GL13.GL_SAMPLE_BUFFERS) != 0) return false;
 
         int drawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         if (drawFbo != depthCopyFbo) {
@@ -161,13 +163,54 @@ public final class BeamRenderer {
             depthCopyVerified = false;
         }
         if (depthCopyFailed) return false;
+
         int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFbo);
-        if (drawFbo != 0 && GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL11.GL_NONE) {
-            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
-            return false;
+        if (prevReadFbo != drawFbo) {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFbo);
+        }
+
+        if (!depthCopyVerified) {
+            if (GL11.glGetInteger(GL13.GL_SAMPLE_BUFFERS) != 0) {
+                if (prevReadFbo != drawFbo) GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                depthCopyFailed = true;
+                return false;
+            }
+            int internalFmt = GL14.GL_DEPTH_COMPONENT24;
+            int pixelType = GL11.GL_UNSIGNED_INT;
+            if (drawFbo != 0) {
+                int attachType = GL30.glGetFramebufferAttachmentParameteri(
+                        GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+                if (attachType == GL11.GL_NONE) {
+                    if (prevReadFbo != drawFbo) GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                    depthCopyFailed = true;
+                    return false;
+                }
+                int srcFmt = 0;
+                int objName = GL30.glGetFramebufferAttachmentParameteri(
+                        GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+                if (attachType == GL11.GL_TEXTURE && objName > 0) {
+                    int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, objName);
+                    srcFmt = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+                } else if (attachType == GL30.GL_RENDERBUFFER && objName > 0) {
+                    int prevRb = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
+                    GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, objName);
+                    srcFmt = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_INTERNAL_FORMAT);
+                    GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, prevRb);
+                }
+                if (srcFmt == GL30.GL_DEPTH_COMPONENT32F || srcFmt == GL30.GL_DEPTH32F_STENCIL8) {
+                    internalFmt = GL30.GL_DEPTH_COMPONENT32F;
+                    pixelType = GL11.GL_FLOAT;
+                } else if (srcFmt == GL14.GL_DEPTH_COMPONENT16) {
+                    internalFmt = GL14.GL_DEPTH_COMPONENT16;
+                    pixelType = GL11.GL_UNSIGNED_SHORT;
+                }
+            }
+            depthCopyInternalFormat = internalFmt;
+            depthCopyPixelType = pixelType;
         }
 
         if (depthCopyTex == -1) {
@@ -177,7 +220,7 @@ public final class BeamRenderer {
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         int prevBoundTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         GlStateManager._bindTexture(depthCopyTex);
-        if (depthCopyW != vpW || depthCopyH != vpH) {
+        if (depthCopyW != vpW || depthCopyH != vpH || depthCopyAllocatedFormat != depthCopyInternalFormat) {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
@@ -185,10 +228,11 @@ public final class BeamRenderer {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_DEPTH_COMPONENT32F, vpW, vpH, 0,
-                    GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, (ByteBuffer) null);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, depthCopyInternalFormat, vpW, vpH, 0,
+                    GL11.GL_DEPTH_COMPONENT, depthCopyPixelType, (ByteBuffer) null);
             depthCopyW = vpW;
             depthCopyH = vpH;
+            depthCopyAllocatedFormat = depthCopyInternalFormat;
             depthCopyVerified = false;
         }
 
@@ -207,7 +251,9 @@ public final class BeamRenderer {
 
         GlStateManager._bindTexture(prevBoundTex);
         GlStateManager._activeTexture(prevActiveTex);
-        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+        if (prevReadFbo != drawFbo) {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+        }
         if (failed) {
             releaseDepthCopy();
             depthCopyFailed = true;
@@ -240,6 +286,7 @@ public final class BeamRenderer {
         depthCopyW = 0;
         depthCopyH = 0;
         depthCopyFbo = -1;
+        depthCopyAllocatedFormat = 0;
         depthCopyVerified = false;
     }
 
@@ -278,16 +325,29 @@ public final class BeamRenderer {
                                  double aperture, double angle, double length, double maxLength,
                                  double maxHitLength, boolean planar, boolean allRaysHit,
                                  double hitRadius, BeamFootprint footprint, int color, double alphaScale, int tier) {
-        var right = BeamFootprint.rightOf(direction);
-        var up = direction.cross(right).normalize();
         int segments = SEGMENT_TIERS[tier];
         double[] cosArr = COS_TABLE[tier];
         double[] sinArr = SIN_TABLE[tier];
 
         double ox = origin.x, oy = origin.y, oz = origin.z;
         double dx = direction.x, dy = direction.y, dz = direction.z;
-        double rx = right.x, ry = right.y, rz = right.z;
-        double ux = up.x, uy = up.y, uz = up.z;
+        double rx, ry, rz;
+        if (Math.abs(dy) > 0.98) {
+            rx = 0.0;
+            ry = dz;
+            rz = -dy;
+        } else {
+            rx = -dz;
+            ry = 0.0;
+            rz = dx;
+        }
+        double rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (rLen > 1e-9) { rx /= rLen; ry /= rLen; rz /= rLen; }
+        double ux = dy * rz - dz * ry;
+        double uy = dz * rx - dx * rz;
+        double uz = dx * ry - dy * rx;
+        double uLen = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        if (uLen > 1e-9) { ux /= uLen; uy /= uLen; uz /= uLen; }
         double halfRad = Math.toRadians(Math.clamp(angle, 0.1, 89.0) * 0.5);
         double cosHalf = Math.cos(halfRad);
         double sinHalf = Math.sin(halfRad);

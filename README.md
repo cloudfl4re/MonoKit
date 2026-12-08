@@ -1,6 +1,6 @@
 # MonoKit
 
-![Version](https://img.shields.io/badge/version-1.0.0-18181b?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.1.0-18181b?style=flat-square)
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-2e7d32?style=flat-square)
 ![NeoForge](https://img.shields.io/badge/NeoForge-21.1.251-d97706?style=flat-square)
 ![Server](https://img.shields.io/badge/Server-Youer%20%2F%20Paper%201.21.1-2563eb?style=flat-square)
@@ -17,9 +17,9 @@ Minecraft 1.21.1 舞台灯光控制系统。在服务器里搭建灯具和桁架
 
 | 模块 | 文件名 | 安装位置 | 作用 |
 | --- | --- | --- | --- |
-| 服务端插件（`server`） | `MonoKit-Plugin-1.0.0+mc1.21.1.jar` | 服务端 `plugins/` | 管理设备、舞台、命令权限、存档、WebSocket 控台服务和 UDP 广播 |
-| 核心模组（`client` + `items` + `common`） | `MonoKit-1.0.0+mc1.21.1.jar` | 服务端和所有客户端 `mods/` | 注册灯具、桁架和工具物品，负责客户端灯光渲染与状态接收 |
-| 控台模组（`console`） | `MonoKit-Console-1.0.0+mc1.21.1.jar` | 仅操作员客户端 `mods/` | 提供屏幕控台、3D 世界悬浮控台与多人共享布局 |
+| 服务端插件（`server`） | `MonoKit-Plugin-1.1.0+mc1.21.1.jar` | 服务端 `plugins/` | 管理设备、舞台、命令权限、存档、WebSocket 控台服务和 UDP 广播 |
+| 核心模组（`client` + `items` + `common`） | `MonoKit-1.1.0+mc1.21.1.jar` | 服务端和所有客户端 `mods/` | 注册灯具、桁架和工具物品，负责客户端灯光渲染与状态接收 |
+| 控台模组（`console`） | `MonoKit-Console-1.1.0+mc1.21.1.jar` | 仅操作员客户端 `mods/` | 提供屏幕控台、3D 世界悬浮控台与多人共享布局 |
 
 ---
 
@@ -120,9 +120,9 @@ Minecraft 1.21.1 舞台灯光控制系统。在服务器里搭建灯具和桁架
 ```
 
 输出文件：
-- `client/build/libs/MonoKit-1.0.0+mc1.21.1.jar`
-- `console/build/libs/MonoKit-Console-1.0.0+mc1.21.1.jar`
-- `server/build/libs/MonoKit-Plugin-1.0.0+mc1.21.1.jar`
+- `client/build/libs/MonoKit-1.1.0+mc1.21.1.jar`
+- `console/build/libs/MonoKit-Console-1.1.0+mc1.21.1.jar`
+- `server/build/libs/MonoKit-Plugin-1.1.0+mc1.21.1.jar`
 
 其他脚本：
 - 从 `models/` 重新导出客户端几何与贴图：`python scripts/import-models.py`

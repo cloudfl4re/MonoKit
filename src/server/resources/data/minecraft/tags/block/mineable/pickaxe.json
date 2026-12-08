@@ -10,6 +10,9 @@
     "monokit:truss_2",
     "monokit:truss_3",
     "monokit:truss",
-    "monokit:truss_corner"
+    "monokit:truss_corner",
+    "monokit:short_speaker",
+    "monokit:long_speaker",
+    "monokit:stack_speaker"
   ]
 }

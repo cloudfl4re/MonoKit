@@ -38,6 +38,6 @@ export function ConsoleView({ api, demo = false, initialSelection = [] }: { api:
       </div>
       <Inspector fixtures={state.fixtures} ids={ids} send={api.send} disabled={!ready} />
     </main>}
-    <footer><span>{t.title} 1.0.0</span><span>{demo ? t.demoFooter : t.changesLive}</span></footer>
+    <footer><span>{t.title} 1.1.0</span><span>{demo ? t.demoFooter : t.changesLive}</span></footer>
   </>;
 }

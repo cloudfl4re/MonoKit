@@ -12,7 +12,7 @@ description='''MonoKit 舞台设备物品与客户端灯光显示。服务端与
 [[dependencies.monokit]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.251]"
+versionRange="${neo_version_range}"
 ordering="NONE"
 side="BOTH"
 

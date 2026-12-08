@@ -11,11 +11,21 @@ import net.minecraft.world.phys.Vec3;
 public final class FixtureGeometry {
     private static final EffectEvaluator.Output FIXED_ORIGIN_STATE =
             new EffectEvaluator.Output(0, 0, 0, 0, 0, 0, 1, 0, 0, 0, false, false);
+    private static final String[] KIND_NAMES;
+    private static final float[] ORIGIN_PT_SCRATCH = new float[2];
+
+    static {
+        var kinds = FixtureKind.values();
+        KIND_NAMES = new String[kinds.length];
+        for (int i = 0; i < kinds.length; i++) {
+            KIND_NAMES[i] = kinds[i].name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
 
     private FixtureGeometry() {}
 
     private static String kind(ClientFixture fixture) {
-        return fixture.kind().name().toLowerCase(java.util.Locale.ROOT);
+        return KIND_NAMES[fixture.kind().ordinal()];
     }
 
     public static Vec3 direction(ClientFixture fixture, EffectEvaluator.Output state) {
@@ -94,7 +104,7 @@ public final class FixtureGeometry {
                 fz = lz;
             }
         } else {
-            float[] pt = new float[2];
+            float[] pt = ORIGIN_PT_SCRATCH;
             computeArticulation(mount, state, (float) FixtureOptics.neutralTilt(k), pt);
             double tiltRad = Math.toRadians(pt[1]);
             double lx = source[0];
@@ -124,9 +134,9 @@ public final class FixtureGeometry {
 
     static FixturePlacement.Mount mountAt(BlockPos pos) {
         var level = Minecraft.getInstance().level;
-        if (level == null || !level.hasChunkAt(pos)) return FixturePlacement.Mount.FLOOR;
-        var state = level.getBlockState(pos);
-        return state.hasProperty(FixturePlacement.MOUNT)
+        if (level == null) return FixturePlacement.Mount.FLOOR;
+        var state = BeamOcclusion.getBlockStateFast(level, pos.getX(), pos.getY(), pos.getZ());
+        return state != null && state.hasProperty(FixturePlacement.MOUNT)
                 ? state.getValue(FixturePlacement.MOUNT)
                 : FixturePlacement.Mount.FLOOR;
     }

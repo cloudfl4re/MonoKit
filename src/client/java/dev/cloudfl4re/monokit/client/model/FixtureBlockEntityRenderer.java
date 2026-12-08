@@ -75,6 +75,15 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
                 pose.mulPose(Axis.ZP.rotationDegrees(-90f));
                 pose.translate(0.0, -0.5, 0.0);
             }
+        } else if (kind.isSpeaker()) {
+            pose.translate(0.5, 0.0, 0.5);
+            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
+            if (kind.isHangingSpeaker() && mount == FixturePlacement.Mount.CEILING) {
+                float height = kind == FixtureKind.LONG_SPEAKER
+                        ? FixturePlacement.LONG_SPEAKER_HEIGHT
+                        : FixturePlacement.SHORT_SPEAKER_HEIGHT;
+                pose.translate(0.0, 1.0 - height, 0.0);
+            }
         } else {
             pose.translate(0.5, 0.0, 0.5);
             pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
@@ -159,14 +168,20 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
     @Override
     public boolean shouldRenderOffScreen(FixtureBlockEntity entity) {
         var block = entity.getBlockState().getBlock();
-        return block instanceof FixtureBlock fb && fb.kind().isStraightTruss() && fb.kind().trussLength() > 1;
+        return block instanceof FixtureBlock fb
+                && ((fb.kind().isStraightTruss() && fb.kind().trussLength() > 1) || fb.kind().isSpeaker());
     }
 
     @Override
     public AABB getRenderBoundingBox(FixtureBlockEntity entity) {
         var block = entity.getBlockState().getBlock();
-        if (block instanceof FixtureBlock fb && fb.kind().isStraightTruss() && fb.kind().trussLength() > 1) {
-            return new AABB(entity.getBlockPos()).inflate(fb.kind().trussLength() - 0.5);
+        if (block instanceof FixtureBlock fb) {
+            if (fb.kind().isStraightTruss() && fb.kind().trussLength() > 1) {
+                return new AABB(entity.getBlockPos()).inflate(fb.kind().trussLength() - 0.5);
+            }
+            if (fb.kind().isSpeaker()) {
+                return new AABB(entity.getBlockPos()).inflate(1.5, fb.kind().speakerHeight(), 1.5);
+            }
         }
         return new AABB(entity.getBlockPos()).inflate(0.5);
     }

@@ -15,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class ClientUdp implements AutoCloseable {
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("MonoKit");
+    private static final long WALL_ORIGIN_MS = System.currentTimeMillis();
+    private static final long NANO_ORIGIN = System.nanoTime();
     private final SessionPayload session;
     private final String host;
     private final ConcurrentHashMap<UUID, Received> states = new ConcurrentHashMap<>();
@@ -46,7 +48,11 @@ public final class ClientUdp implements AutoCloseable {
                 && host.equals(nextHost) && session.port() == next.port();
     }
     public String endpoint() { return host + ":" + session.port(); }
-    public double serverTime() { return System.currentTimeMillis() + clockOffset; }
+    public static double smoothNowMs() {
+        return WALL_ORIGIN_MS + (System.nanoTime() - NANO_ORIGIN) * 1e-6;
+    }
+
+    public double serverTime() { return smoothNowMs() + clockOffset; }
     public boolean connected() { return lastSeen != 0 && System.currentTimeMillis() - lastSeen <= 3000; }
     public double visibility() { return lastSeen == 0 ? 0 : Math.clamp((4000 - (System.currentTimeMillis() - lastSeen)) / 1000.0, 0, 1); }
 
@@ -62,7 +68,8 @@ public final class ClientUdp implements AutoCloseable {
                 long now = System.currentTimeMillis();
                 if (now - heartbeat >= 1000) {
                     heartbeat = now;
-                    byte[] payload = ByteBuffer.allocate(8).putLong(now).array();
+                    long smoothStamp = Math.round(smoothNowMs());
+                    byte[] payload = ByteBuffer.allocate(8).putLong(smoothStamp).array();
                     if (serverExtended) {
                         byte[] extBytes = UdpCodec.encode(UdpCodec.HELLO_EXT, session.id(), ++outgoing, now, payload, session.key());
                         try { opened.send(new DatagramPacket(extBytes, extBytes.length)); }
@@ -82,13 +89,24 @@ public final class ClientUdp implements AutoCloseable {
                 var packet = UdpCodec.decode(Arrays.copyOf(buffer, datagram.getLength()), session.key());
                 if (packet == null || !packet.session().equals(session.id()) || !accept(packet.sequence())) continue;
                 long received = System.currentTimeMillis();
+                double receivedSmooth = smoothNowMs();
                 if (packet.type() == UdpCodec.ACK && packet.payload().length == 8) {
                     long sent = ByteBuffer.wrap(packet.payload()).getLong();
-                    long roundTrip = received - sent;
-                    if (roundTrip < 0 || roundTrip > 2000) continue;
-                    double offset = packet.time() - (sent + roundTrip / 2.0);
-                    if (!synchronizedClock) LOGGER.info("Viewer UDP acknowledged by {}:{}", host, session.port());
-                    clockOffset = synchronizedClock ? clockOffset * 0.8 + offset * 0.2 : offset;
+                    double roundTrip = receivedSmooth - sent;
+                    if (roundTrip < -5.0 || roundTrip > 2000.0) continue;
+                    double safeRtt = Math.max(0.0, roundTrip);
+                    double offset = packet.time() - (sent + safeRtt * 0.5);
+                    if (!synchronizedClock) {
+                        LOGGER.info("Viewer UDP acknowledged by {}:{}", host, session.port());
+                        clockOffset = offset;
+                    } else {
+                        double diff = offset - clockOffset;
+                        if (Math.abs(diff) > 250.0) {
+                            clockOffset = offset;
+                        } else {
+                            clockOffset += Math.clamp(diff * 0.12, -4.0, 4.0);
+                        }
+                    }
                     synchronizedClock = true;
                     lastSeen = received;
                 } else if (packet.type() == UdpCodec.STATE) {

@@ -24,7 +24,7 @@ public final class MonoCommand implements CommandExecutor {
             }
         }catch(IllegalArgumentException exception){
             String key=exception.getMessage();
-            runtime.message(sender,java.util.Set.of("invalid","occupied","fixture_limit","chunk_unloaded","player_required","not_found").contains(key==null?"":key)?key:"invalid");
+            runtime.message(sender,java.util.Set.of("invalid","occupied","fixture_limit","chunk_unloaded","player_required","not_found","stage_not_found").contains(key==null?"":key)?key:"invalid");
         }
         return true;
     }

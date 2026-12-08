@@ -30,7 +30,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 public final class BeamOcclusion {
-    private static final long STATIC_RECHECK_TICKS = 10;
+    private static final long STATIC_RECHECK_BASE_TICKS = 40;
+    private static final int STATIC_RECHECK_JITTER_TICKS = 40;
+    private static final long CLIP_EVICT_GRACE_TICKS = 100;
+    private static final int MAX_STATIC_SPOT_RECHECKS = 4;
+    private static final int MAX_STATIC_LASER_RECHECKS = 2;
     private static final long PROBE_RECHECK_NS = 30_000_000L;
     private static final double DIR_CACHE_EPS = 2.5e-4;
     private static final double PLANAR_TOLERANCE = 0.08;
@@ -39,6 +43,7 @@ public final class BeamOcclusion {
     private static final int MAX_STATE_BOX_CACHE = 8192;
     private static final int MAX_SHAPE_BOX_CACHE = 4096;
     private static final int MAX_EXACT_SHAPE_BOXES = 64;
+    private static final int CHUNK_CACHE_SIZE = 64;
 
     private static final HashMap<SurfaceLightMeshes.Key, CachedClip> clips = new HashMap<>();
     private static final HashMap<SurfaceLightMeshes.Key, CachedLaser> laserClips = new HashMap<>();
@@ -48,11 +53,65 @@ public final class BeamOcclusion {
     private static final Direction[] HIT_FACE_OUT = new Direction[1];
     private static final ArrayList<Trace> activeTraces = new ArrayList<>();
     private static final ArrayList<LaserTrace> activeLasers = new ArrayList<>();
-    private static final HashSet<SurfaceLightMeshes.Key> visibleProfileKeys = new HashSet<>();
-    private static final HashSet<SurfaceLightMeshes.Key> visibleLaserKeys = new HashSet<>();
     private static final HashSet<SurfaceLightMeshes.Key> surfaceKeys = new HashSet<>();
+    private static Level chunkCacheLevel;
+    private static int chunkCacheGen = 1;
+    private static final int[] chunkCacheX = new int[CHUNK_CACHE_SIZE];
+    private static final int[] chunkCacheZ = new int[CHUNK_CACHE_SIZE];
+    private static final int[] chunkCacheStamp = new int[CHUNK_CACHE_SIZE];
+    private static final LevelChunkSection[][] chunkCacheSections = new LevelChunkSection[CHUNK_CACHE_SIZE][];
 
     private BeamOcclusion() {}
+
+    static void invalidateChunkCache() {
+        chunkCacheGen++;
+        if (chunkCacheGen == 0) {
+            java.util.Arrays.fill(chunkCacheStamp, 0);
+            chunkCacheGen = 1;
+        }
+    }
+
+    static void beginChunkCache(Level level) {
+        if (level != chunkCacheLevel) {
+            java.util.Arrays.fill(chunkCacheSections, null);
+            java.util.Arrays.fill(chunkCacheStamp, 0);
+            chunkCacheLevel = level;
+            chunkCacheGen = 1;
+            return;
+        }
+        chunkCacheGen++;
+        if (chunkCacheGen == 0) {
+            java.util.Arrays.fill(chunkCacheStamp, 0);
+            chunkCacheGen = 1;
+        }
+    }
+
+    static LevelChunkSection[] getChunkSectionsFast(Level level, int cx, int cz) {
+        if (level != chunkCacheLevel) beginChunkCache(level);
+        int slot = ((cx & 7) << 3) | (cz & 7);
+        if (chunkCacheStamp[slot] == chunkCacheGen && chunkCacheX[slot] == cx && chunkCacheZ[slot] == cz) {
+            return chunkCacheSections[slot];
+        }
+        LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+        LevelChunkSection[] secs = chunk != null ? chunk.getSections() : null;
+        chunkCacheX[slot] = cx;
+        chunkCacheZ[slot] = cz;
+        chunkCacheStamp[slot] = chunkCacheGen;
+        chunkCacheSections[slot] = secs;
+        return secs;
+    }
+
+    static BlockState getBlockStateFast(Level level, int bx, int by, int bz) {
+        int minBuildY = level.getMinBuildHeight();
+        if (by < minBuildY || by >= level.getMaxBuildHeight()) return null;
+        LevelChunkSection[] secs = getChunkSectionsFast(level, bx >> 4, bz >> 4);
+        if (secs == null) return null;
+        int secIdx = (by >> 4) - (minBuildY >> 4);
+        if (secIdx < 0 || secIdx >= secs.length) return null;
+        LevelChunkSection sec = secs[secIdx];
+        if (sec == null || sec.hasOnlyAir()) return null;
+        return sec.getBlockState(bx & 15, by & 15, bz & 15);
+    }
 
     static VoxelShape clipShape(BlockState block, BlockGetter getter, BlockPos pos, BlockPos ignoreA, BlockPos ignoreB) {
         if (block.isAir()) return Shapes.empty();
@@ -233,6 +292,7 @@ public final class BeamOcclusion {
 
         int bx = Mth.floor(sx), by = Mth.floor(sy), bz = Mth.floor(sz);
         int endX = Mth.floor(ex), endY = Mth.floor(ey), endZ = Mth.floor(ez);
+        int endSecX = endX >> 4, endSecY = endY >> 4, endSecZ = endZ >> 4;
 
         double rdx = ex - sx, rdy = ey - sy, rdz = ez - sz;
         int stepX = rdx > 0.0 ? 1 : (rdx < 0.0 ? -1 : 0);
@@ -247,46 +307,99 @@ public final class BeamOcclusion {
         double tMaxY = stepY == 0 ? Double.MAX_VALUE : (stepY > 0 ? (by + 1.0 - sy) : (sy - by)) * tDeltaY;
         double tMaxZ = stepZ == 0 ? Double.MAX_VALUE : (stepZ > 0 ? (bz + 1.0 - sz) : (sz - bz)) * tDeltaZ;
 
-        var chunkSource = level.getChunkSource();
         int minBuildY = level.getMinBuildHeight();
         int maxBuildY = level.getMaxBuildHeight();
         int minBuildSecY = minBuildY >> 4;
         int lastCx = Integer.MIN_VALUE, lastCz = Integer.MIN_VALUE;
         int lastSecIdx = Integer.MIN_VALUE;
-        LevelChunk chunk = null;
         LevelChunkSection[] sections = null;
         LevelChunkSection section = null;
 
         int maxSteps = Math.abs(endX - bx) + Math.abs(endY - by) + Math.abs(endZ - bz) + 2;
         for (int step = 0; step < maxSteps; step++) {
+            if ((by < minBuildY && stepY <= 0) || (by >= maxBuildY && stepY >= 0)) break;
+            int cx = bx >> 4;
+            int cz = bz >> 4;
+            if (cx != lastCx || cz != lastCz) {
+                sections = getChunkSectionsFast(level, cx, cz);
+                lastCx = cx;
+                lastCz = cz;
+                lastSecIdx = Integer.MIN_VALUE;
+                section = null;
+            }
+            boolean inBuildY = by >= minBuildY && by < maxBuildY;
+            if (sections != null && inBuildY) {
+                int secIdx = (by >> 4) - minBuildSecY;
+                if (secIdx != lastSecIdx) {
+                    section = (secIdx >= 0 && secIdx < sections.length) ? sections[secIdx] : null;
+                    lastSecIdx = secIdx;
+                }
+            } else {
+                section = null;
+                lastSecIdx = Integer.MIN_VALUE;
+            }
+            if (section == null || section.hasOnlyAir()) {
+                if (cx == endSecX && (by >> 4) == endSecY && cz == endSecZ) break;
+                int remX = stepX > 0 ? (16 - (bx & 15)) : (stepX < 0 ? ((bx & 15) + 1) : 0);
+                int remY = stepY > 0 ? (16 - (by & 15)) : (stepY < 0 ? ((by & 15) + 1) : 0);
+                int remZ = stepZ > 0 ? (16 - (bz & 15)) : (stepZ < 0 ? ((bz & 15) + 1) : 0);
+                double exitX = stepX == 0 ? Double.MAX_VALUE : tMaxX + (remX - 1) * tDeltaX;
+                double exitY = stepY == 0 ? Double.MAX_VALUE : tMaxY + (remY - 1) * tDeltaY;
+                double exitZ = stepZ == 0 ? Double.MAX_VALUE : tMaxZ + (remZ - 1) * tDeltaZ;
+                if (exitX <= exitY && exitX <= exitZ) {
+                    if (exitX > 1.000001) break;
+                    bx += stepX * remX;
+                    tMaxX = exitX + tDeltaX;
+                    if (stepY != 0 && tMaxY < exitX) {
+                        int advY = advanceSteps(tMaxY, tDeltaY, exitX, remY);
+                        by += stepY * advY;
+                        tMaxY += advY * tDeltaY;
+                    }
+                    if (stepZ != 0 && tMaxZ < exitX) {
+                        int advZ = advanceSteps(tMaxZ, tDeltaZ, exitX, remZ);
+                        bz += stepZ * advZ;
+                        tMaxZ += advZ * tDeltaZ;
+                    }
+                } else if (exitY <= exitZ) {
+                    if (exitY > 1.000001) break;
+                    by += stepY * remY;
+                    tMaxY = exitY + tDeltaY;
+                    if (stepX != 0 && tMaxX < exitY) {
+                        int advX = advanceSteps(tMaxX, tDeltaX, exitY, remX);
+                        bx += stepX * advX;
+                        tMaxX += advX * tDeltaX;
+                    }
+                    if (stepZ != 0 && tMaxZ < exitY) {
+                        int advZ = advanceSteps(tMaxZ, tDeltaZ, exitY, remZ);
+                        bz += stepZ * advZ;
+                        tMaxZ += advZ * tDeltaZ;
+                    }
+                } else {
+                    if (exitZ > 1.000001) break;
+                    bz += stepZ * remZ;
+                    tMaxZ = exitZ + tDeltaZ;
+                    if (stepX != 0 && tMaxX < exitZ) {
+                        int advX = advanceSteps(tMaxX, tDeltaX, exitZ, remX);
+                        bx += stepX * advX;
+                        tMaxX += advX * tDeltaX;
+                    }
+                    if (stepY != 0 && tMaxY < exitZ) {
+                        int advY = advanceSteps(tMaxY, tDeltaY, exitZ, remY);
+                        by += stepY * advY;
+                        tMaxY += advY * tDeltaY;
+                    }
+                }
+                continue;
+            }
             boolean ignored = (hasIgnoreA && bx == ax && by == ay && bz == az)
                     || (hasIgnoreB && bx == bx2 && by == by2 && bz == bz2);
-            if (!ignored && by >= minBuildY && by < maxBuildY) {
-                int cx = bx >> 4;
-                int cz = bz >> 4;
-                if (cx != lastCx || cz != lastCz) {
-                    chunk = chunkSource.getChunkNow(cx, cz);
-                    sections = chunk != null ? chunk.getSections() : null;
-                    lastCx = cx;
-                    lastCz = cz;
-                    lastSecIdx = Integer.MIN_VALUE;
-                    section = null;
-                }
-                if (sections != null) {
-                    int secIdx = (by >> 4) - minBuildSecY;
-                    if (secIdx != lastSecIdx) {
-                        section = (secIdx >= 0 && secIdx < sections.length) ? sections[secIdx] : null;
-                        lastSecIdx = secIdx;
-                    }
-                    if (section != null && !section.hasOnlyAir()) {
-                        BlockState state = section.getBlockState(bx & 15, by & 15, bz & 15);
-                        if (!state.isAir()) {
-                            double[] boxes = boxesFor(state, level, bx, by, bz);
-                            if (boxes.length > 0
-                                    && intersectBoxes(boxes, bx, by, bz, fx, fy, fz, dx, dy, dz, 1.0, null) >= 0.0) {
-                                return true;
-                            }
-                        }
+            if (!ignored) {
+                BlockState state = section.getBlockState(bx & 15, by & 15, bz & 15);
+                if (!state.isAir()) {
+                    double[] boxes = boxesFor(state, level, bx, by, bz);
+                    if (boxes.length > 0
+                            && intersectBoxes(boxes, bx, by, bz, fx, fy, fz, dx, dy, dz, 1.0, null) >= 0.0) {
+                        return true;
                     }
                 }
             }
@@ -316,6 +429,13 @@ public final class BeamOcclusion {
         return false;
     }
 
+    private static int advanceSteps(double tMax, double tDelta, double exitT, int maxRem) {
+        int adv = Math.min(maxRem, Math.max(0, (int) ((exitT - tMax) / tDelta) + 1));
+        while (adv > 0 && tMax + (adv - 1) * tDelta >= exitT) adv--;
+        while (adv < maxRem && tMax + adv * tDelta < exitT) adv++;
+        return adv;
+    }
+
     static BlockHitResult clipLight(Level level, Entity contextEntity, Vec3 from, Vec3 to,
                                     BlockPos ignoreA, BlockPos ignoreB) {
         double fx = from.x, fy = from.y, fz = from.z;
@@ -343,6 +463,7 @@ public final class BeamOcclusion {
 
         int bx = Mth.floor(sx), by = Mth.floor(sy), bz = Mth.floor(sz);
         int endX = Mth.floor(ex), endY = Mth.floor(ey), endZ = Mth.floor(ez);
+        int endSecX = endX >> 4, endSecY = endY >> 4, endSecZ = endZ >> 4;
 
         double rdx = ex - sx, rdy = ey - sy, rdz = ez - sz;
         int stepX = rdx > 0.0 ? 1 : (rdx < 0.0 ? -1 : 0);
@@ -357,51 +478,104 @@ public final class BeamOcclusion {
         double tMaxY = stepY == 0 ? Double.MAX_VALUE : (stepY > 0 ? (by + 1.0 - sy) : (sy - by)) * tDeltaY;
         double tMaxZ = stepZ == 0 ? Double.MAX_VALUE : (stepZ > 0 ? (bz + 1.0 - sz) : (sz - bz)) * tDeltaZ;
 
-        var chunkSource = level.getChunkSource();
         int minBuildY = level.getMinBuildHeight();
         int maxBuildY = level.getMaxBuildHeight();
         int minBuildSecY = minBuildY >> 4;
         int lastCx = Integer.MIN_VALUE, lastCz = Integer.MIN_VALUE;
         int lastSecIdx = Integer.MIN_VALUE;
-        LevelChunk chunk = null;
         LevelChunkSection[] sections = null;
         LevelChunkSection section = null;
 
         int maxSteps = Math.abs(endX - bx) + Math.abs(endY - by) + Math.abs(endZ - bz) + 2;
         for (int step = 0; step < maxSteps; step++) {
+            if ((by < minBuildY && stepY <= 0) || (by >= maxBuildY && stepY >= 0)) break;
+            int cx = bx >> 4;
+            int cz = bz >> 4;
+            if (cx != lastCx || cz != lastCz) {
+                sections = getChunkSectionsFast(level, cx, cz);
+                lastCx = cx;
+                lastCz = cz;
+                lastSecIdx = Integer.MIN_VALUE;
+                section = null;
+            }
+            boolean inBuildY = by >= minBuildY && by < maxBuildY;
+            if (sections != null && inBuildY) {
+                int secIdx = (by >> 4) - minBuildSecY;
+                if (secIdx != lastSecIdx) {
+                    section = (secIdx >= 0 && secIdx < sections.length) ? sections[secIdx] : null;
+                    lastSecIdx = secIdx;
+                }
+            } else {
+                section = null;
+                lastSecIdx = Integer.MIN_VALUE;
+            }
+            if (section == null || section.hasOnlyAir()) {
+                if (cx == endSecX && (by >> 4) == endSecY && cz == endSecZ) break;
+                int remX = stepX > 0 ? (16 - (bx & 15)) : (stepX < 0 ? ((bx & 15) + 1) : 0);
+                int remY = stepY > 0 ? (16 - (by & 15)) : (stepY < 0 ? ((by & 15) + 1) : 0);
+                int remZ = stepZ > 0 ? (16 - (bz & 15)) : (stepZ < 0 ? ((bz & 15) + 1) : 0);
+                double exitX = stepX == 0 ? Double.MAX_VALUE : tMaxX + (remX - 1) * tDeltaX;
+                double exitY = stepY == 0 ? Double.MAX_VALUE : tMaxY + (remY - 1) * tDeltaY;
+                double exitZ = stepZ == 0 ? Double.MAX_VALUE : tMaxZ + (remZ - 1) * tDeltaZ;
+                if (exitX <= exitY && exitX <= exitZ) {
+                    if (exitX > 1.000001) break;
+                    bx += stepX * remX;
+                    tMaxX = exitX + tDeltaX;
+                    if (stepY != 0 && tMaxY < exitX) {
+                        int advY = advanceSteps(tMaxY, tDeltaY, exitX, remY);
+                        by += stepY * advY;
+                        tMaxY += advY * tDeltaY;
+                    }
+                    if (stepZ != 0 && tMaxZ < exitX) {
+                        int advZ = advanceSteps(tMaxZ, tDeltaZ, exitX, remZ);
+                        bz += stepZ * advZ;
+                        tMaxZ += advZ * tDeltaZ;
+                    }
+                } else if (exitY <= exitZ) {
+                    if (exitY > 1.000001) break;
+                    by += stepY * remY;
+                    tMaxY = exitY + tDeltaY;
+                    if (stepX != 0 && tMaxX < exitY) {
+                        int advX = advanceSteps(tMaxX, tDeltaX, exitY, remX);
+                        bx += stepX * advX;
+                        tMaxX += advX * tDeltaX;
+                    }
+                    if (stepZ != 0 && tMaxZ < exitY) {
+                        int advZ = advanceSteps(tMaxZ, tDeltaZ, exitY, remZ);
+                        bz += stepZ * advZ;
+                        tMaxZ += advZ * tDeltaZ;
+                    }
+                } else {
+                    if (exitZ > 1.000001) break;
+                    bz += stepZ * remZ;
+                    tMaxZ = exitZ + tDeltaZ;
+                    if (stepX != 0 && tMaxX < exitZ) {
+                        int advX = advanceSteps(tMaxX, tDeltaX, exitZ, remX);
+                        bx += stepX * advX;
+                        tMaxX += advX * tDeltaX;
+                    }
+                    if (stepY != 0 && tMaxY < exitZ) {
+                        int advY = advanceSteps(tMaxY, tDeltaY, exitZ, remY);
+                        by += stepY * advY;
+                        tMaxY += advY * tDeltaY;
+                    }
+                }
+                continue;
+            }
             boolean ignored = (hasIgnoreA && bx == ax && by == ay && bz == az)
                     || (hasIgnoreB && bx == bx2 && by == by2 && bz == bz2);
-            if (!ignored && by >= minBuildY && by < maxBuildY) {
-                int cx = bx >> 4;
-                int cz = bz >> 4;
-                if (cx != lastCx || cz != lastCz) {
-                    chunk = chunkSource.getChunkNow(cx, cz);
-                    sections = chunk != null ? chunk.getSections() : null;
-                    lastCx = cx;
-                    lastCz = cz;
-                    lastSecIdx = Integer.MIN_VALUE;
-                    section = null;
-                }
-                if (sections != null) {
-                    int secIdx = (by >> 4) - minBuildSecY;
-                    if (secIdx != lastSecIdx) {
-                        section = (secIdx >= 0 && secIdx < sections.length) ? sections[secIdx] : null;
-                        lastSecIdx = secIdx;
-                    }
-                    if (section != null && !section.hasOnlyAir()) {
-                        BlockState state = section.getBlockState(bx & 15, by & 15, bz & 15);
-                        if (!state.isAir()) {
-                            double[] boxes = boxesFor(state, level, bx, by, bz);
-                            if (boxes.length > 0) {
-                                double hitT = intersectBoxes(boxes, bx, by, bz, fx, fy, fz, dx, dy, dz,
-                                        1.0 + 1e-6, HIT_FACE_OUT);
-                                if (hitT >= 0.0) {
-                                    double clampedT = Math.clamp(hitT, 0.0, 1.0);
-                                    return new BlockHitResult(
-                                            new Vec3(fx + dx * clampedT, fy + dy * clampedT, fz + dz * clampedT),
-                                            HIT_FACE_OUT[0], new BlockPos(bx, by, bz), false);
-                                }
-                            }
+            if (!ignored) {
+                BlockState state = section.getBlockState(bx & 15, by & 15, bz & 15);
+                if (!state.isAir()) {
+                    double[] boxes = boxesFor(state, level, bx, by, bz);
+                    if (boxes.length > 0) {
+                        double hitT = intersectBoxes(boxes, bx, by, bz, fx, fy, fz, dx, dy, dz,
+                                1.0 + 1e-6, HIT_FACE_OUT);
+                        if (hitT >= 0.0) {
+                            double clampedT = Math.clamp(hitT, 0.0, 1.0);
+                            return new BlockHitResult(
+                                    new Vec3(fx + dx * clampedT, fy + dy * clampedT, fz + dz * clampedT),
+                                    HIT_FACE_OUT[0], new BlockPos(bx, by, bz), false);
                         }
                     }
                 }
@@ -448,8 +622,6 @@ public final class BeamOcclusion {
     public static void update(RenderLevelStageEvent event) {
         activeTraces.clear();
         activeLasers.clear();
-        visibleProfileKeys.clear();
-        visibleLaserKeys.clear();
         surfaceKeys.clear();
         var minecraft = Minecraft.getInstance();
         var level = minecraft.level;
@@ -458,9 +630,12 @@ public final class BeamOcclusion {
             clear();
             return;
         }
+        beginChunkCache(level);
         long tick = level.getGameTime();
         long nowNs = System.nanoTime();
         var frustum = event.getFrustum();
+        int staticSpotRechecks = 0;
+        int staticLaserRechecks = 0;
         for (var fixture : ClientFixtures.all()) {
             if (!fixture.kind().emitsBeam()) continue;
             var state = FixtureAnimation.evaluate(fixture.id());
@@ -483,28 +658,35 @@ public final class BeamOcclusion {
                             ? Math.clamp(Math.max(state.beamCount(), state.fanAngle() > 1 ? 14 : 2), 1, 32)
                             : Math.clamp(state.beamCount(), 1, 32);
                     var cached = laserClips.get(key);
+                    boolean geometryMatch = cached != null
+                            && close(cached.origin, origin) && close(cached.direction, direction)
+                            && Math.abs(cached.maxLength - maxLength) < 1e-4
+                            && cached.rayCount == rayCount
+                            && Math.abs(cached.fanAngle - state.fanAngle()) < 1e-4
+                            && Math.abs(cached.fanRoll - state.fanRoll()) < 1e-4;
+                    long recheckTicks = STATIC_RECHECK_BASE_TICKS + Math.floorMod(key.hashCode(), STATIC_RECHECK_JITTER_TICKS);
+                    boolean expired = geometryMatch && tick - cached.tick >= recheckTicks;
+                    boolean canUseCached = geometryMatch && (!expired || staticLaserRechecks >= MAX_STATIC_LASER_RECHECKS);
                     Vec3 fanRight;
                     Vec3[] dirs;
                     double[] lengths;
                     boolean[] hitFlags;
                     Vec3[] hitNormals;
-                    if (cached != null && tick - cached.tick < STATIC_RECHECK_TICKS
-                            && close(cached.origin, origin) && close(cached.direction, direction)
-                            && Math.abs(cached.maxLength - maxLength) < 1e-4
-                            && cached.rayCount == rayCount
-                            && Math.abs(cached.fanAngle - state.fanAngle()) < 1e-4
-                            && Math.abs(cached.fanRoll - state.fanRoll()) < 1e-4) {
+                    if (canUseCached) {
+                        cached.lastUsedTick = tick;
                         fanRight = cached.fanRight;
                         dirs = cached.dirs;
                         lengths = cached.lengths;
                         hitFlags = cached.hitFlags;
                         hitNormals = cached.hitNormals;
                     } else {
+                        if (expired) staticLaserRechecks++;
                         fanRight = fanRight(direction, state.fanRoll());
-                        dirs = new Vec3[rayCount];
-                        lengths = new double[rayCount];
-                        hitFlags = new boolean[rayCount];
-                        hitNormals = new Vec3[rayCount];
+                        boolean reuseArrays = cached != null && cached.dirs.length == rayCount;
+                        dirs = reuseArrays ? cached.dirs : new Vec3[rayCount];
+                        lengths = reuseArrays ? cached.lengths : new double[rayCount];
+                        hitFlags = reuseArrays ? cached.hitFlags : new boolean[rayCount];
+                        hitNormals = reuseArrays ? cached.hitNormals : new Vec3[rayCount];
                         var ignore = fixture.pos();
                         for (int r = 0; r < rayCount; r++) {
                             double a = rayCount == 1 ? 0 : Math.toRadians(-state.fanAngle() * 0.5 + r * state.fanAngle() / (rayCount - 1));
@@ -516,14 +698,20 @@ public final class BeamOcclusion {
                             if (hit.getType() == HitResult.Type.BLOCK) {
                                 hitFlags[r] = true;
                                 hitNormals[r] = Vec3.atLowerCornerOf(hit.getDirection().getNormal());
+                            } else {
+                                hitFlags[r] = false;
+                                hitNormals[r] = null;
                             }
                         }
-                        laserClips.put(key, new CachedLaser(origin, direction, maxLength, rayCount, state.fanAngle(), state.fanRoll(),
-                                tick, fanRight, dirs, lengths, hitFlags, hitNormals));
+                        if (cached == null) {
+                            cached = new CachedLaser();
+                            laserClips.put(key, cached);
+                        }
+                        cached.update(origin, direction, maxLength, rayCount, state.fanAngle(), state.fanRoll(),
+                                tick, fanRight, dirs, lengths, hitFlags, hitNormals);
                     }
                     activeLasers.add(new LaserTrace(fixture.id(), fixture.pos(), emitter, state, origin, direction,
                             fanRight, dirs, lengths, hitFlags, hitNormals));
-                    visibleLaserKeys.add(key);
                 }
                 continue;
             }
@@ -547,11 +735,15 @@ public final class BeamOcclusion {
                 boolean planar;
                 boolean allRaysHit;
                 BeamFootprint footprint;
-                long recheckTicks = STATIC_RECHECK_TICKS + Math.floorMod(key.hashCode(), 5);
-                if (cached != null && tick - cached.tick < recheckTicks
+                boolean geometryMatch = cached != null
                         && close(cached.origin, origin) && closeDir(cached.direction, direction)
                         && Math.abs(cached.maxLength - maxLength) < 1e-4
-                        && Math.abs(cached.angle - angle) < 1e-4) {
+                        && Math.abs(cached.angle - angle) < 1e-4;
+                long recheckTicks = STATIC_RECHECK_BASE_TICKS + Math.floorMod(key.hashCode(), STATIC_RECHECK_JITTER_TICKS);
+                boolean expired = geometryMatch && tick - cached.tick >= recheckTicks;
+                boolean canUseCached = geometryMatch && (!expired || staticSpotRechecks >= MAX_STATIC_SPOT_RECHECKS);
+                if (canUseCached) {
+                    cached.lastUsedTick = tick;
                     hit = cached.hit;
                     length = cached.length;
                     minHitLength = cached.minHitLength;
@@ -560,6 +752,7 @@ public final class BeamOcclusion {
                     allRaysHit = cached.allRaysHit;
                     footprint = cached.footprint;
                 } else {
+                    if (expired) staticSpotRechecks++;
                     var ignore = fixture.pos();
                     hit = clipLight(level, player, origin, end, ignore, null);
                     length = hit.getLocation().distanceTo(origin);
@@ -626,17 +819,34 @@ public final class BeamOcclusion {
                     } else {
                         footprint = null;
                     }
-                    clips.put(key, new CachedClip(origin, direction, maxLength, angle, tick, probeNanos, probeDir, hit,
-                            length, minHitLength, maxHitLength, planar, allRaysHit, footprint));
+                    if (cached == null) {
+                        cached = new CachedClip();
+                        clips.put(key, cached);
+                    }
+                    cached.update(origin, direction, maxLength, angle, tick, probeNanos, probeDir, hit,
+                            length, minHitLength, maxHitLength, planar, allRaysHit, footprint);
                 }
                 activeTraces.add(new Trace(fixture.id(), fixture.pos(), emitter, count, state, origin, direction,
                         aperture, length, minHitLength, maxHitLength, planar, allRaysHit, footprint, hit));
-                visibleProfileKeys.add(key);
                 if (footprint != null) surfaceKeys.add(key);
             }
         }
-        clips.keySet().retainAll(visibleProfileKeys);
-        laserClips.keySet().retainAll(visibleLaserKeys);
+        var clipIter = clips.entrySet().iterator();
+        while (clipIter.hasNext()) {
+            var entry = clipIter.next();
+            if (tick - entry.getValue().lastUsedTick >= CLIP_EVICT_GRACE_TICKS
+                    || ClientFixtures.byId(entry.getKey().id()) == null) {
+                clipIter.remove();
+            }
+        }
+        var laserIter = laserClips.entrySet().iterator();
+        while (laserIter.hasNext()) {
+            var entry = laserIter.next();
+            if (tick - entry.getValue().lastUsedTick >= CLIP_EVICT_GRACE_TICKS
+                    || ClientFixtures.byId(entry.getKey().id()) == null) {
+                laserIter.remove();
+            }
+        }
         SurfaceLightMeshes.retain(surfaceKeys, tick);
     }
 
@@ -673,6 +883,9 @@ public final class BeamOcclusion {
         shapeBoxCache.clear();
         activeTraces.clear();
         activeLasers.clear();
+        java.util.Arrays.fill(chunkCacheSections, null);
+        java.util.Arrays.fill(chunkCacheStamp, 0);
+        chunkCacheLevel = null;
         SurfaceLightMeshes.clear();
     }
 
@@ -685,11 +898,75 @@ public final class BeamOcclusion {
                       EffectEvaluator.Output state, Vec3 origin, Vec3 direction, Vec3 fanRight,
                       Vec3[] dirs, double[] lengths, boolean[] hitFlags, Vec3[] hitNormals) {}
 
-    private record CachedClip(Vec3 origin, Vec3 direction, double maxLength, double angle, long tick,
-                              long probeNanos, Vec3 probeDir,
-                              BlockHitResult hit, double length, double minHitLength, double maxHitLength,
-                              boolean planar, boolean allRaysHit, BeamFootprint footprint) {}
+    private static final class CachedClip {
+        Vec3 origin;
+        Vec3 direction;
+        double maxLength;
+        double angle;
+        long tick;
+        long lastUsedTick;
+        long probeNanos;
+        Vec3 probeDir;
+        BlockHitResult hit;
+        double length;
+        double minHitLength;
+        double maxHitLength;
+        boolean planar;
+        boolean allRaysHit;
+        BeamFootprint footprint;
 
-    private record CachedLaser(Vec3 origin, Vec3 direction, double maxLength, int rayCount, double fanAngle, double fanRoll,
-                               long tick, Vec3 fanRight, Vec3[] dirs, double[] lengths, boolean[] hitFlags, Vec3[] hitNormals) {}
+        void update(Vec3 origin, Vec3 direction, double maxLength, double angle, long tick,
+                    long probeNanos, Vec3 probeDir, BlockHitResult hit,
+                    double length, double minHitLength, double maxHitLength,
+                    boolean planar, boolean allRaysHit, BeamFootprint footprint) {
+            this.origin = origin;
+            this.direction = direction;
+            this.maxLength = maxLength;
+            this.angle = angle;
+            this.tick = tick;
+            this.lastUsedTick = tick;
+            this.probeNanos = probeNanos;
+            this.probeDir = probeDir;
+            this.hit = hit;
+            this.length = length;
+            this.minHitLength = minHitLength;
+            this.maxHitLength = maxHitLength;
+            this.planar = planar;
+            this.allRaysHit = allRaysHit;
+            this.footprint = footprint;
+        }
+    }
+
+    private static final class CachedLaser {
+        Vec3 origin;
+        Vec3 direction;
+        double maxLength;
+        int rayCount;
+        double fanAngle;
+        double fanRoll;
+        long tick;
+        long lastUsedTick;
+        Vec3 fanRight;
+        Vec3[] dirs;
+        double[] lengths;
+        boolean[] hitFlags;
+        Vec3[] hitNormals;
+
+        void update(Vec3 origin, Vec3 direction, double maxLength, int rayCount, double fanAngle, double fanRoll,
+                    long tick, Vec3 fanRight, Vec3[] dirs, double[] lengths, boolean[] hitFlags, Vec3[] hitNormals) {
+            this.origin = origin;
+            this.direction = direction;
+            this.maxLength = maxLength;
+            this.rayCount = rayCount;
+            this.fanAngle = fanAngle;
+            this.fanRoll = fanRoll;
+            this.tick = tick;
+            this.lastUsedTick = tick;
+            this.fanRight = fanRight;
+            this.dirs = dirs;
+            this.lengths = lengths;
+            this.hitFlags = hitFlags;
+            this.hitNormals = hitNormals;
+        }
+    }
 }

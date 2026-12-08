@@ -7,12 +7,12 @@ modId="monokit_console"
 version="${mod_version}"
 displayName="MonoKit Console"
 authors="cloudfl4re, FunnierStation"
-description='''MonoKit 独立客户端灯光控台模组，支持多开控台与 3D 世界面板。仅安装于操作员客户端，无需装入服务端 mods。'''
+description='''MonoKit 独立客户端灯光控台模组，内置 ArcLib/ArcWorld 运行时支持单文件部署，支持多开控台、3D 世界面板与 /mkc 舞台场景导出。仅安装于操作员客户端，无需装入服务端 mods。'''
 
 [[dependencies.monokit_console]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.251]"
+versionRange="${neo_version_range}"
 ordering="NONE"
 side="CLIENT"
 

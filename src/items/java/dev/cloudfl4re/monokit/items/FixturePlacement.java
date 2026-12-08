@@ -17,7 +17,11 @@ public final class FixturePlacement {
     public static final EnumProperty<Mount> MOUNT = EnumProperty.create("mount", Mount.class);
     public static final EnumProperty<LineSlot> SLOT = EnumProperty.create("slot", LineSlot.class);
     public static final DirectionProperty TRUSS_FACING = BlockStateProperties.FACING;
-    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 3);
+    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 4);
+
+    public static final float SHORT_SPEAKER_HEIGHT = 2.753f;
+    public static final float LONG_SPEAKER_HEIGHT = 4.816f;
+    public static final float STACK_SPEAKER_HEIGHT = 2.375f;
 
     public static final float LASER_PIVOT_Y = 0.35f;
     public static final float LASER_WALL_DY = 0.15f;
@@ -43,6 +47,11 @@ public final class FixturePlacement {
     private static final VoxelShape[][][] Q7_SHAPES = new VoxelShape[2][3][4];
     private static final VoxelShape[][][][] LINE_SHAPES = new VoxelShape[2][3][3][4];
     private static final VoxelShape[][] TRUSS_CORNER_SHAPES = new VoxelShape[3][4];
+    private static final VoxelShape SHORT_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 12.05, 16.0);
+    private static final VoxelShape SHORT_SPEAKER_CAP_CEILING = Block.box(0.0, 3.95, 0.0, 16.0, 16.0, 16.0);
+    private static final VoxelShape LONG_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 13.06, 16.0);
+    private static final VoxelShape LONG_SPEAKER_CAP_CEILING = Block.box(0.0, 2.94, 0.0, 16.0, 16.0, 16.0);
+    private static final VoxelShape STACK_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 6.0, 16.0);
 
     static {
         PROFILE_SHAPES[Mount.FLOOR.ordinal()] = rotatedShapes(0.20, 0.00, 0.09, 0.80, 0.94, 0.75);
@@ -198,7 +207,20 @@ public final class FixturePlacement {
             case Q7 -> Q7_SHAPES[vertical ? 1 : 0][mount.ordinal()][dir];
             case LINE -> LINE_SHAPES[vertical ? 1 : 0][mount.ordinal()][slot.ordinal()][dir];
             case TRUSS_CORNER -> TRUSS_CORNER_SHAPES[mount.ordinal()][dir];
-            case TRUSS_1, TRUSS_2, TRUSS_3, TRUSS, TRUSS_VERTICAL -> Shapes.block();
+            case TRUSS_1, TRUSS_2, TRUSS_3, TRUSS, TRUSS_VERTICAL,
+                 SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER -> Shapes.block();
+        };
+    }
+
+    public static VoxelShape speakerShape(FixtureKind kind, Mount mount, int part) {
+        int last = kind.speakerHeight() - 1;
+        if (part < last) return Shapes.block();
+        boolean ceiling = kind.isHangingSpeaker() && mount == Mount.CEILING;
+        return switch (kind) {
+            case SHORT_SPEAKER -> ceiling ? SHORT_SPEAKER_CAP_CEILING : SHORT_SPEAKER_CAP_FLOOR;
+            case LONG_SPEAKER -> ceiling ? LONG_SPEAKER_CAP_CEILING : LONG_SPEAKER_CAP_FLOOR;
+            case STACK_SPEAKER -> STACK_SPEAKER_CAP_FLOOR;
+            default -> Shapes.block();
         };
     }
 

@@ -2,7 +2,8 @@ package dev.cloudfl4re.monokit.model;
 
 public enum FixtureKind {
     PROFILE(12), FOLLOW(10), LASER(0.5), Q7(35), LINE(12),
-    TRUSS_1(0), TRUSS_2(0), TRUSS_3(0), TRUSS(0), TRUSS_CORNER(0), TRUSS_VERTICAL(0);
+    TRUSS_1(0), TRUSS_2(0), TRUSS_3(0), TRUSS(0), TRUSS_CORNER(0), TRUSS_VERTICAL(0),
+    SHORT_SPEAKER(0), LONG_SPEAKER(0), STACK_SPEAKER(0);
 
     private final double angle;
 
@@ -27,6 +28,8 @@ public enum FixtureKind {
         return this == TRUSS_1 || this == TRUSS_2 || this == TRUSS_3 || this == TRUSS || this == TRUSS_VERTICAL;
     }
     public boolean isTruss() { return isStraightTruss() || this == TRUSS_CORNER; }
+    public boolean isSpeaker() { return this == SHORT_SPEAKER || this == LONG_SPEAKER || this == STACK_SPEAKER; }
+    public boolean isHangingSpeaker() { return this == SHORT_SPEAKER || this == LONG_SPEAKER; }
     public int trussLength() {
         return switch (this) {
             case TRUSS_1 -> 1;
@@ -36,7 +39,14 @@ public enum FixtureKind {
             default -> 1;
         };
     }
-    public boolean emitsLight() { return !isTruss(); }
+    public int speakerHeight() {
+        return switch (this) {
+            case LONG_SPEAKER -> 5;
+            case SHORT_SPEAKER, STACK_SPEAKER -> 3;
+            default -> 1;
+        };
+    }
+    public boolean emitsLight() { return !isTruss() && !isSpeaker(); }
     public boolean hasBlockItem() { return this != TRUSS_VERTICAL; }
     public boolean emitsBeam() { return this == PROFILE || this == FOLLOW || this == LASER; }
     public boolean isSpotlight() { return this == PROFILE || this == FOLLOW; }

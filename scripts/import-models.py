@@ -12,6 +12,9 @@ MODELS = {
     'line': ('Line_Pixel', 1 / 136, [0, 19.25, 0], -90, 0),
     'truss': ('Truss_Horizontal_Pixel', [4 / 108, 1 / 14.5, 1 / 14.5], [0, 0, 0], 0, 0),
     'truss_vertical': ('Truss_Vertical_Pixel', [1 / 14.5, 4 / 108, 1 / 14.5], [0, 0, 0], 0, 0),
+    'short_speaker': ('Short_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
+    'long_speaker': ('Long_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
+    'stack_speaker': ('Stack_Speaker_Pixel', 1 / 32, [0, 0, 0], 0, 180),
 }
 FACES = {
     'north': ([1, 0, 2, 3], [0, 0, -1]),
@@ -207,9 +210,14 @@ def compile_model(kind, folder, scale, pivot, tilt, yaw):
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=Path)
+parser.add_argument('--only', nargs='*')
 args = parser.parse_args()
-optics = {}
+optics_path = ROOT / 'src/common/resources/monokit-optics.json'
+optics = json.loads(optics_path.read_text(encoding='utf-8')) if optics_path.exists() else {}
+selected = set(args.only) if args.only else None
 for kind, (folder, scale, pivot, tilt, yaw) in MODELS.items():
+    if selected is not None and kind not in selected:
+        continue
     if args.source:
         target = ROOT / 'models' / folder
         target.mkdir(parents=True, exist_ok=True)
@@ -218,4 +226,4 @@ for kind, (folder, scale, pivot, tilt, yaw) in MODELS.items():
     compile_model(kind, folder, scale, pivot, tilt, yaw)
     exported = json.loads((ROOT / 'src/client/resources/assets/monokit/pixel' / (kind + '.json')).read_text(encoding='utf-8'))
     optics[kind] = {key: exported[key] for key in ('pivot', 'neutralTilt', 'emitters')}
-(ROOT / 'src/common/resources/monokit-optics.json').write_text(json.dumps(optics, separators=(',', ':')), encoding='utf-8')
+optics_path.write_text(json.dumps(optics, separators=(',', ':')), encoding='utf-8')

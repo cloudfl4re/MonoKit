@@ -169,6 +169,8 @@ public final class HttpGateway implements Gateway {
             lastRead = System.currentTimeMillis();
             if (deadline != null) deadline.cancel(false);
             context.writeAndFlush(new TextWebSocketFrame("{\"type\":\"authenticated\",\"version\":1,\"sessionId\":\"" + sessionId + "\"}"));
+            commands.accept("{\"version\":1,\"requestId\":\"_connect\",\"_internal\":true,\"_session\":\"" + sessionId
+                    + "\",\"op\":\"session.connect\",\"data\":{}}", ignored -> {});
             updates = context.executor().scheduleAtFixedRate(() -> {
                 String value = snapshot.get();
                 if (context.channel().isWritable() && value != null && !value.equals(lastSnapshot)) {
@@ -245,7 +247,7 @@ public final class HttpGateway implements Gateway {
                     context.writeAndFlush(new TextWebSocketFrame("{\"type\":\"authenticated\",\"version\":1,\"sessionId\":\"" + sessionId + "\"}"));
                     return;
                 }
-                if ("session.disconnect".equals(op)) {
+                if ("session.disconnect".equals(op) || "session.connect".equals(op)) {
                     var result = new JsonObject();
                     result.addProperty("type", "result");
                     if (obj.has("requestId") && obj.get("requestId").isJsonPrimitive()) {

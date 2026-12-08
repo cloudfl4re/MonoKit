@@ -95,7 +95,8 @@ public final class FixtureWorld implements AutoCloseable {
         FixtureKind effectiveKind = convertLegacyTruss ? FixtureKind.TRUSS : kind;
         String effectiveFacing = normalizeFacing(effectiveKind, facing);
         var world = origin.getWorld();
-        var cells = FixtureFootprint.cells(effectiveKind.name().toLowerCase(Locale.ROOT), effectiveFacing);
+        String effectiveMount = effectiveKind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(mount) ? "ceiling" : normalizeMount(mount);
+        var cells = FixtureFootprint.cells(effectiveKind.name().toLowerCase(Locale.ROOT), effectiveFacing, effectiveMount);
         if (at(origin) != null) throw new IllegalArgumentException("occupied");
         for (int i = 1; i < cells.size(); i++) {
             var cell = cells.get(i);
@@ -126,7 +127,7 @@ public final class FixtureWorld implements AutoCloseable {
         var kind = items.blockKind(block.getType());
         if (kind == null) return null;
         var props = parseBlockProperties(block);
-        if (kind.isStraightTruss()) {
+        if (kind.isStraightTruss() || kind.isSpeaker()) {
             if (!"0".equals(props.getOrDefault("part", "0"))) return null;
         }
         FixtureKind effectiveKind = kind == FixtureKind.TRUSS_VERTICAL ? FixtureKind.TRUSS : kind;
@@ -148,7 +149,7 @@ public final class FixtureWorld implements AutoCloseable {
     public boolean place(Block origin, FixtureKind kind, String facing,
                          boolean vertical, String mount, String slot, int limit) {
         var world = origin.getWorld();
-        var cells = FixtureFootprint.cells(kind.name().toLowerCase(Locale.ROOT), facing);
+        var cells = FixtureFootprint.cells(kind.name().toLowerCase(Locale.ROOT), facing, mount);
         for (var cell : cells) {
             int x = origin.getX() + cell.x(), y = origin.getY() + cell.y(), z = origin.getZ() + cell.z();
             if (y < world.getMinHeight() || y >= world.getMaxHeight()) throw new IllegalArgumentException("occupied");
@@ -172,7 +173,7 @@ public final class FixtureWorld implements AutoCloseable {
         boolean anyChanged = false;
         for (var record : fixtures.placements()) {
             if (!record.dimension.equals(dim)) continue;
-            var cells = FixtureFootprint.cells(record.kind, record.facing);
+            var cells = FixtureFootprint.cells(record.kind, record.facing, record.mount);
             if (cells.stream().noneMatch(c -> (record.x + c.x()) >> 4 == chunk.getX() && (record.z + c.z()) >> 4 == chunk.getZ())) {
                 continue;
             }
@@ -232,7 +233,7 @@ public final class FixtureWorld implements AutoCloseable {
     public boolean remove(FixtureRecord record, Location at, boolean drop, Block skipClear) {
         if (fixtures.placement(record.id) != record) return false;
         var world = at.getWorld();
-        var cells = FixtureFootprint.cells(record.kind, record.facing);
+        var cells = FixtureFootprint.cells(record.kind, record.facing, record.mount);
         if (cells.stream().anyMatch(c -> !world.isChunkLoaded((record.x + c.x()) >> 4, (record.z + c.z()) >> 4))) {
             return false;
         }
@@ -267,7 +268,7 @@ public final class FixtureWorld implements AutoCloseable {
     }
 
     private void applyBlockState(World world, FixtureRecord record) {
-        var cells = FixtureFootprint.cells(record.kind, record.facing);
+        var cells = FixtureFootprint.cells(record.kind, record.facing, record.mount);
         for (int i = 0; i < cells.size(); i++) {
             var cell = cells.get(i);
             int x = record.x + cell.x(), y = record.y + cell.y(), z = record.z + cell.z();
@@ -293,6 +294,11 @@ public final class FixtureWorld implements AutoCloseable {
             case TRUSS_1, TRUSS_2, TRUSS_3, TRUSS, TRUSS_VERTICAL -> {
                 String trussId = kind == FixtureKind.TRUSS_VERTICAL ? "truss" : id;
                 yield "monokit:" + trussId + "[facing=" + dir + ",part=" + Math.clamp(part, 0, Math.max(0, kind.trussLength() - 1)) + "]";
+            }
+            case SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER -> {
+                String speakerMount = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(mount) ? "ceiling" : "floor";
+                yield "monokit:" + id + "[facing=" + dir + ",mount=" + speakerMount
+                        + ",part=" + Math.clamp(part, 0, Math.max(0, kind.speakerHeight() - 1)) + "]";
             }
         };
     }

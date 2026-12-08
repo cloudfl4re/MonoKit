@@ -3,12 +3,15 @@ package dev.cloudfl4re.monokit.service;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.cloudfl4re.monokit.config.MessageCatalog;
+import dev.cloudfl4re.monokit.config.ServerSettings;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
+import dev.cloudfl4re.monokit.server.SubscriptionManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.bukkit.Bukkit;
 
 public final class ConsoleDispatcher {
@@ -26,11 +29,14 @@ public final class ConsoleDispatcher {
     private final FixtureItems items;
     private final StateEditor editor = new StateEditor();
     private final MessageCatalog messages;
+    private final SubscriptionManager subscriptions;
+    private final Supplier<ServerSettings.Snapshot> settingsSupplier;
     private final Runnable changed;
 
     public ConsoleDispatcher(FixtureManager fixtures, FixtureWorld world, GroupManager groups, SceneManager scenes,
                              StageManager stages, SharedConsoleRegistry sharedConsoles, FixtureItems items,
-                             MessageCatalog messages, Runnable changed) {
+                             MessageCatalog messages, SubscriptionManager subscriptions,
+                             Supplier<ServerSettings.Snapshot> settingsSupplier, Runnable changed) {
         this.fixtures = fixtures;
         this.world = world;
         this.groups = groups;
@@ -39,6 +45,8 @@ public final class ConsoleDispatcher {
         this.sharedConsoles = sharedConsoles;
         this.items = items;
         this.messages = messages;
+        this.subscriptions = subscriptions;
+        this.settingsSupplier = settingsSupplier;
         this.changed = changed;
     }
 
@@ -86,13 +94,35 @@ public final class ConsoleDispatcher {
                     fixtures.clearHoldStrobes(callerSession);
                     persist = false;
                 }
+                case "session.connect" -> {
+                    if (!request.has("_internal") || !request.get("_internal").isJsonPrimitive()
+                            || !request.get("_internal").getAsBoolean()) {
+                        throw new IllegalArgumentException("invalid");
+                    }
+                    sharedConsoles.registerSession(callerSession);
+                    persist = false;
+                }
                 case "session.disconnect" -> {
                     if (!request.has("_internal") || !request.get("_internal").isJsonPrimitive()
                             || !request.get("_internal").getAsBoolean()) {
                         throw new IllegalArgumentException("invalid");
                     }
                     fixtures.clearHoldStrobes(callerSession);
+                    sharedConsoles.unregisterSession(callerSession);
                     sharedConsoles.removeBySession(callerSession);
+                    if (subscriptions != null) subscriptions.unsubscribeExternal(callerSession);
+                    persist = false;
+                }
+                case "udp.subscribe" -> {
+                    if (subscriptions == null || settingsSupplier == null) throw new IllegalArgumentException("invalid");
+                    String label = optStr(data, "label", "Desktop");
+                    String stageId = optStageId(data);
+                    String dimension = optStr(data, "dimension", "");
+                    reply.add("udp", subscriptions.subscribeExternal(callerSession, label, stageId, dimension, settingsSupplier.get()));
+                    persist = false;
+                }
+                case "udp.unsubscribe" -> {
+                    if (subscriptions != null) subscriptions.unsubscribeExternal(callerSession);
                     persist = false;
                 }
                 case "console.upsert" -> {
@@ -112,6 +142,10 @@ public final class ConsoleDispatcher {
                 }
                 case "console.syncLayout" -> {
                     sharedConsoles.syncLayout(callerSession, data);
+                    persist = false;
+                }
+                case "console.join" -> {
+                    sharedConsoles.registerSession(callerSession);
                     persist = false;
                 }
                 case "console.clear" -> {
@@ -280,6 +314,12 @@ public final class ConsoleDispatcher {
         if (data == null || !data.has("stageId") || !data.get("stageId").isJsonPrimitive()) return "";
         String value = data.get("stageId").getAsString();
         return value == null ? "" : value.trim();
+    }
+
+    private static String optStr(JsonObject data, String key, String fallback) {
+        if (data == null || !data.has(key) || !data.get(key).isJsonPrimitive()) return fallback;
+        String value = data.get(key).getAsString();
+        return value == null ? fallback : value.trim();
     }
 
     private static UUID uuid(JsonObject data, String key) { return UUID.fromString(data.get(key).getAsString()); }

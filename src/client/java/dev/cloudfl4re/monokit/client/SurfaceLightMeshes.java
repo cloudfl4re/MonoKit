@@ -33,25 +33,46 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
 public final class SurfaceLightMeshes {
-    private static final long CACHE_TTL_BASE_TICKS = 60;
-    private static final int CACHE_TTL_JITTER_TICKS = 30;
+    private static final long CACHE_TTL_BASE_TICKS = 100;
+    private static final int CACHE_TTL_JITTER_TICKS = 60;
     private static final long EVICT_GRACE_TICKS = 100;
-    private static final long MIN_MOVING_REBUILD_NS = 55_000_000L;
-    private static final long MIN_HARD_REBUILD_NS = 35_000_000L;
+    private static final long MIN_MOVING_REBUILD_NS = 75_000_000L;
+    private static final long MIN_HARD_REBUILD_NS = 25_000_000L;
     private static final int MAX_IRREGULAR_QUADS_PER_DIR = 4;
     private static final int MAX_FULL_QUADS_PER_DIR = 4;
     private static final int MAX_PATCH_TRIANGLES = 4096;
     private static final int MAX_STATE_MODEL_CACHE = 4096;
-    private static final int QUAD_STRIDE = 23;
+    static final int QUAD_STRIDE = 23;
     static final double BLOCK_RADIUS = 0.95;
-    private static final double MOVE_PAD = 1.6;
-    private static final double CACHE_REBUILD_MARGIN = 0.25;
+    private static final double MOVE_PAD_SMALL = 2.4;
+    private static final double MOVE_PAD_MEDIUM = 2.0;
+    private static final double MOVE_PAD_LARGE = 1.6;
+    private static final double CACHE_REBUILD_MARGIN = 0.30;
     private static final Direction[] DIRECTIONS = Direction.values();
     private static final StateQuads EMPTY_STATE_QUADS = new StateQuads();
     private static final HashMap<Key, Patch> meshes = new HashMap<>();
     private static final IdentityHashMap<BlockState, StateQuads> stateModelCache = new IdentityHashMap<>(512);
     private static final Long2ByteOpenHashMap cornerVisCache = new Long2ByteOpenHashMap(256);
+    private static final Direction[] ACTIVE_DIRS_SCRATCH = new Direction[3];
+    private static final float[] ACTIVE_SHADES_SCRATCH = new float[3];
+    private static final float[] SHADE_BY_ORDINAL_SCRATCH = new float[6];
+    private static final BlockPos.MutableBlockPos MUTABLE_POS_SCRATCH = new BlockPos.MutableBlockPos();
+    private static final BlockPos.MutableBlockPos NEIGHBOR_POS_SCRATCH = new BlockPos.MutableBlockPos();
+    private static final RandomSource RANDOM_SCRATCH = RandomSource.create(0);
+    private static final float[] QX_SCRATCH = new float[4];
+    private static final float[] QY_SCRATCH = new float[4];
+    private static final float[] QZ_SCRATCH = new float[4];
+    private static final float[] QU_SCRATCH = new float[4];
+    private static final float[] QV_SCRATCH = new float[4];
+    private static final double[] WX_SCRATCH = new double[4];
+    private static final double[] WY_SCRATCH = new double[4];
+    private static final double[] WZ_SCRATCH = new double[4];
+    private static final int[] VIS_SCRATCH = new int[4];
+    private static final boolean[] NEIGHBOR_COVERS_SCRATCH = new boolean[6];
+    private static final boolean[] NEIGHBOR_AIR_SCRATCH = new boolean[6];
+    private static final int[] EMITTED_PER_DIR_SCRATCH = new int[6];
     private static BakedModel lastMissingModelMarker;
+    private static long frameCounter;
 
     static {
         cornerVisCache.defaultReturnValue((byte) -1);
@@ -59,30 +80,49 @@ public final class SurfaceLightMeshes {
 
     private SurfaceLightMeshes() {}
 
+    static long nextFrame() {
+        return ++frameCounter;
+    }
+
     static final class BuildBudget {
         private static final int MAX_REFRESH_BUILDS = 2;
         private static final int MAX_INITIAL_BUILDS = 2;
-        private static final long TIME_BUDGET_NS = 500_000L;
+        private static final int MAX_VERIFY_CHECKS = 2;
+        private static final long TIME_BUDGET_NS = 700_000L;
         private long deadlineNs;
         private int refreshBuilds;
         private int initialBuilds;
+        private int verifyChecks;
 
         void reset() {
             deadlineNs = System.nanoTime() + TIME_BUDGET_NS;
             refreshBuilds = 0;
             initialBuilds = 0;
+            verifyChecks = 0;
         }
 
         boolean canBuild(boolean isInitial) {
             if (isInitial) {
                 return initialBuilds < MAX_INITIAL_BUILDS && (initialBuilds == 0 || System.nanoTime() < deadlineNs);
             }
-            return refreshBuilds < MAX_REFRESH_BUILDS && System.nanoTime() < deadlineNs;
+            return refreshBuilds < MAX_REFRESH_BUILDS && (refreshBuilds == 0 || System.nanoTime() < deadlineNs);
+        }
+
+        boolean canVerify() {
+            return verifyChecks < MAX_VERIFY_CHECKS && System.nanoTime() < deadlineNs;
         }
 
         void consume(boolean isInitial) {
             if (isInitial) initialBuilds++;
             else refreshBuilds++;
+        }
+
+        void consumeVerify() {
+            verifyChecks++;
+        }
+
+        int totalConsumed() {
+            return initialBuilds + refreshBuilds + verifyChecks;
         }
     }
 
@@ -196,6 +236,12 @@ public final class SurfaceLightMeshes {
     static boolean canReuseCache(Patch cached, ScanBounds req, Vec3 origin, Vec3 direction, Vec3 center,
                                  double tanHalf, double hitLength, double maxLength, double envOuter, long tick) {
         if (cached == null || tick >= cached.expiresAtTick) return false;
+        return canReuseCacheGeometry(cached, req, origin, direction, center, tanHalf, hitLength, maxLength, envOuter);
+    }
+
+    private static boolean canReuseCacheGeometry(Patch cached, ScanBounds req, Vec3 origin, Vec3 direction, Vec3 center,
+                                                 double tanHalf, double hitLength, double maxLength, double envOuter) {
+        if (cached == null) return false;
         if (cached.minX > req.minX || cached.maxX < req.maxX
                 || cached.minY > req.minY || cached.maxY < req.maxY
                 || cached.minZ > req.minZ || cached.maxZ < req.maxZ) {
@@ -220,6 +266,98 @@ public final class SurfaceLightMeshes {
         return angularShift <= cached.movePad - CACHE_REBUILD_MARGIN;
     }
 
+    private static boolean containsBounds(Patch cached, ScanBounds req) {
+        return cached.minX <= req.minX && cached.maxX >= req.maxX
+                && cached.minY <= req.minY && cached.maxY >= req.maxY
+                && cached.minZ <= req.minZ && cached.maxZ >= req.maxZ;
+    }
+
+    static byte classify(BeamOcclusion.Trace trace, double tanHalf, double maxCapRadius,
+                         double envOuter, Patch[] outCached) {
+        var level = Minecraft.getInstance().level;
+        var hit = trace.hit();
+        var origin = trace.origin();
+        var direction = trace.direction();
+        var center = hit.getLocation();
+        var req = computeScanBounds(origin, direction, center, trace.aperture(), tanHalf, maxCapRadius,
+                trace.length(), trace.state().length(), envOuter, 0.0);
+        long tick = level.getGameTime();
+        var key = new Key(trace.fixtureId(), trace.emitter());
+        var cached = meshes.get(key);
+        outCached[0] = cached;
+        if (cached == null) return 3;
+        var hitPos = hit.getBlockPos();
+        boolean hitMatch = cached.hitPosX == hitPos.getX()
+                && cached.hitPosY == hitPos.getY()
+                && cached.hitPosZ == hitPos.getZ()
+                && cached.hitFaceOrd == hit.getDirection().ordinal()
+                && cached.buildPlanar == trace.planar()
+                && cached.buildAllRaysHit == trace.allRaysHit();
+        if (hitMatch && canReuseCacheGeometry(cached, req, origin, direction, center,
+                tanHalf, trace.length(), trace.state().length(), envOuter)) {
+            cached.lastUsedTick = tick;
+            if (tick < cached.expiresAtTick) return 0;
+            return 1;
+        }
+        cached.lastUsedTick = tick;
+        return containsBounds(cached, req) ? (byte) 2 : (byte) 3;
+    }
+
+    static long computeWorldSignature(Level level, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        int minBuildY = level.getMinBuildHeight();
+        int maxBuildY = level.getMaxBuildHeight();
+        int minBuildSecY = minBuildY >> 4;
+        int cMinY = Math.max(minY, minBuildY);
+        int cMaxY = Math.min(maxY, maxBuildY - 1);
+        if (cMinY > cMaxY) return 0L;
+        int minCx = minX >> 4, maxCx = maxX >> 4;
+        int minCz = minZ >> 4, maxCz = maxZ >> 4;
+        int minSecY = cMinY >> 4, maxSecY = cMaxY >> 4;
+        long h = 0x9E3779B97F4A7C15L;
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            int xStart = Math.max(minX, cx << 4);
+            int xEnd = Math.min(maxX, (cx << 4) + 15);
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                LevelChunkSection[] sections = BeamOcclusion.getChunkSectionsFast(level, cx, cz);
+                if (sections == null) continue;
+                int zStart = Math.max(minZ, cz << 4);
+                int zEnd = Math.min(maxZ, (cz << 4) + 15);
+                for (int secY = minSecY; secY <= maxSecY; secY++) {
+                    int secIdx = secY - minBuildSecY;
+                    if (secIdx < 0 || secIdx >= sections.length) continue;
+                    LevelChunkSection section = sections[secIdx];
+                    if (section == null || section.hasOnlyAir()) continue;
+                    int yStart = Math.max(cMinY, secY << 4);
+                    int yEnd = Math.min(cMaxY, (secY << 4) + 15);
+                    for (int bx = xStart; bx <= xEnd; bx++) {
+                        int lx = bx & 15;
+                        for (int bz = zStart; bz <= zEnd; bz++) {
+                            int lz = bz & 15;
+                            for (int by = yStart; by <= yEnd; by++) {
+                                BlockState st = section.getBlockState(lx, by & 15, lz);
+                                if (st.isAir()) continue;
+                                long v = ((long) System.identityHashCode(st) << 21)
+                                        ^ ((long) (bx & 0x7F) << 14)
+                                        ^ ((long) (by & 0x7F) << 7)
+                                        ^ (bz & 0x7F);
+                                h = (h ^ v) * 0xBF58476D1CE4E5B9L;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return h;
+    }
+
+    static void syncMissingModelMarker(BlockRenderDispatcher blockRenderer) {
+        BakedModel missingMarker = blockRenderer.getBlockModelShaper().getModelManager().getMissingModel();
+        if (missingMarker != lastMissingModelMarker) {
+            stateModelCache.clear();
+            lastMissingModelMarker = missingMarker;
+        }
+    }
+
     static Patch get(BeamOcclusion.Trace trace, double tanHalf, double maxCapRadius,
                      BeamFootprint.Envelope envelope, BuildBudget budget) {
         var minecraft = Minecraft.getInstance();
@@ -231,6 +369,7 @@ public final class SurfaceLightMeshes {
         var center = hit.getLocation();
         var hitPos = hit.getBlockPos();
         int anchorX = hitPos.getX(), anchorY = hitPos.getY(), anchorZ = hitPos.getZ();
+        int hitFaceOrd = hit.getDirection().ordinal();
         double aperture = trace.aperture();
         double hitLength = trace.length();
         double maxLength = trace.state().length();
@@ -243,21 +382,42 @@ public final class SurfaceLightMeshes {
         long nowNs = System.nanoTime();
         var key = new Key(trace.fixtureId(), trace.emitter());
         var cached = meshes.get(key);
-        if (canReuseCache(cached, req, origin, direction, center, tanHalf, hitLength, maxLength, envOuter, tick)) {
+        boolean hitMatch = cached != null
+                && cached.hitPosX == anchorX && cached.hitPosY == anchorY && cached.hitPosZ == anchorZ
+                && cached.hitFaceOrd == hitFaceOrd
+                && cached.buildPlanar == trace.planar()
+                && cached.buildAllRaysHit == trace.allRaysHit();
+        boolean geometryReusable = hitMatch && canReuseCacheGeometry(cached, req, origin, direction, center,
+                tanHalf, hitLength, maxLength, envOuter);
+        if (geometryReusable && tick < cached.expiresAtTick) {
             cached.lastUsedTick = tick;
             return cached;
+        }
+
+        long ttl = CACHE_TTL_BASE_TICKS + Math.floorMod(key.hashCode(), CACHE_TTL_JITTER_TICKS);
+        if (geometryReusable) {
+            if (budget != null && !budget.canVerify()) {
+                cached.lastUsedTick = tick;
+                return cached;
+            }
+            if (budget != null) budget.consumeVerify();
+            long sig = computeWorldSignature(level, cached.minX, cached.maxX, cached.minY, cached.maxY, cached.minZ, cached.maxZ);
+            if (sig == cached.worldSignature) {
+                cached.expiresAtTick = tick + ttl;
+                cached.lastUsedTick = tick;
+                return cached;
+            }
         }
 
         boolean isInitial = cached == null;
         if (!isInitial) {
             long elapsedNs = nowNs - cached.builtNanos;
+            boolean insideBounds = containsBounds(cached, req);
             if (elapsedNs < MIN_HARD_REBUILD_NS) {
                 cached.lastUsedTick = tick;
                 return cached;
             }
-            double jumpLimit = cached.movePad + 1.5;
-            if (elapsedNs < MIN_MOVING_REBUILD_NS
-                    && cached.buildCenter.distanceToSqr(center) <= jumpLimit * jumpLimit) {
+            if (insideBounds && elapsedNs < MIN_MOVING_REBUILD_NS) {
                 cached.lastUsedTick = tick;
                 return cached;
             }
@@ -270,9 +430,10 @@ public final class SurfaceLightMeshes {
         }
         if (budget != null) budget.consume(isInitial);
 
-        Direction[] activeDirs = new Direction[3];
-        float[] activeShades = new float[3];
-        float[] shadeByOrdinal = new float[6];
+        Direction[] activeDirs = ACTIVE_DIRS_SCRATCH;
+        float[] activeShades = ACTIVE_SHADES_SCRATCH;
+        float[] shadeByOrdinal = SHADE_BY_ORDINAL_SCRATCH;
+        java.util.Arrays.fill(shadeByOrdinal, 0f);
         int activeCount = 0;
         int activeMask = 0;
         for (int d = 0; d < DIRECTIONS.length; d++) {
@@ -292,7 +453,9 @@ public final class SurfaceLightMeshes {
         boolean moving = cached != null
                 && (cached.buildCenter.distanceToSqr(center) > 0.04 * 0.04
                 || cached.buildDir.dot(direction) < 0.9999);
-        double movePad = moving ? MOVE_PAD : 0.0;
+        double movePad = moving
+                ? (envOuter <= 4.5 ? MOVE_PAD_SMALL : (envOuter <= 7.5 ? MOVE_PAD_MEDIUM : MOVE_PAD_LARGE))
+                : 0.0;
         var buildBounds = moving
                 ? computeScanBounds(origin, direction, center, aperture, tanHalf, maxCapRadius,
                         hitLength, maxLength, envOuter, movePad)
@@ -307,31 +470,28 @@ public final class SurfaceLightMeshes {
         int minZ = buildBounds.minZ, maxZ = buildBounds.maxZ;
 
         var blockRenderer = minecraft.getBlockRenderer();
-        BakedModel missingMarker = blockRenderer.getBlockModelShaper().getModelManager().getMissingModel();
-        if (missingMarker != lastMissingModelMarker) {
-            stateModelCache.clear();
-            lastMissingModelMarker = missingMarker;
-        }
+        syncMissingModelMarker(blockRenderer);
 
-        var mutablePos = new BlockPos.MutableBlockPos();
-        var neighborPos = new BlockPos.MutableBlockPos();
-        var random = RandomSource.create(0);
+        var mutablePos = MUTABLE_POS_SCRATCH;
+        var neighborPos = NEIGHBOR_POS_SCRATCH;
+        var random = RANDOM_SCRATCH;
         var blockColors = minecraft.getBlockColors();
         var modelDataManager = level.getModelDataManager();
         var fixturePos = trace.fixturePos();
         int fixX = fixturePos.getX(), fixY = fixturePos.getY(), fixZ = fixturePos.getZ();
 
         cornerVisCache.clear();
-        float[] qx = new float[4], qy = new float[4], qz = new float[4], qu = new float[4], qv = new float[4];
-        double[] wx = new double[4], wy = new double[4], wz = new double[4];
-        int[] vis = new int[4];
-        boolean[] neighborCovers = new boolean[6];
-        boolean[] neighborAir = new boolean[6];
+        float[] qx = QX_SCRATCH, qy = QY_SCRATCH, qz = QZ_SCRATCH, qu = QU_SCRATCH, qv = QV_SCRATCH;
+        double[] wx = WX_SCRATCH, wy = WY_SCRATCH, wz = WZ_SCRATCH;
+        int[] vis = VIS_SCRATCH;
+        boolean[] neighborCovers = NEIGHBOR_COVERS_SCRATCH;
+        boolean[] neighborAir = NEIGHBOR_AIR_SCRATCH;
         BufferBuilder buffer = null;
         int triangles = 0;
+        long worldSig = 0x9E3779B97F4A7C15L;
+        boolean sigComplete = true;
 
         if (activeCount > 0 && minY <= maxY) {
-            var chunkSource = level.getChunkSource();
             double sphereLimit = envOuter + movePad + BLOCK_RADIUS;
             double sphereLimitSq = sphereLimit * sphereLimit;
             int minCx = minX >> 4, maxCx = maxX >> 4;
@@ -343,9 +503,8 @@ public final class SurfaceLightMeshes {
                 int xStart = Math.max(minX, cx << 4);
                 int xEnd = Math.min(maxX, (cx << 4) + 15);
                 for (int cz = minCz; cz <= maxCz; cz++) {
-                    LevelChunk chunk = chunkSource.getChunkNow(cx, cz);
-                    if (chunk == null) continue;
-                    LevelChunkSection[] sections = chunk.getSections();
+                    LevelChunkSection[] sections = BeamOcclusion.getChunkSectionsFast(level, cx, cz);
+                    if (sections == null) continue;
                     int zStart = Math.max(minZ, cz << 4);
                     int zEnd = Math.min(maxZ, (cz << 4) + 15);
 
@@ -363,17 +522,24 @@ public final class SurfaceLightMeshes {
                         for (int bx = xStart; bx <= xEnd; bx++) {
                             double cdx = (bx + 0.5) - center.x;
                             double cdxSq = cdx * cdx;
-                            if (cdxSq > sphereLimitSq) continue;
+                            boolean xInSphere = cdxSq <= sphereLimitSq;
                             int lx = bx & 15;
 
                             for (int bz = zStart; bz <= zEnd; bz++) {
                                 double cdz = (bz + 0.5) - center.z;
-                                if (cdxSq + cdz * cdz > sphereLimitSq) continue;
+                                boolean xzInSphere = xInSphere && (cdxSq + cdz * cdz <= sphereLimitSq);
                                 int lz = bz & 15;
 
                                 for (int by = yStart; by <= yEnd; by++) {
                                     BlockState state = section.getBlockState(lx, by & 15, lz);
-                                    if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) continue;
+                                    if (state.isAir()) continue;
+                                    long sv = ((long) System.identityHashCode(state) << 21)
+                                            ^ ((long) (bx & 0x7F) << 14)
+                                            ^ ((long) (by & 0x7F) << 7)
+                                            ^ (bz & 0x7F);
+                                    worldSig = (worldSig ^ sv) * 0xBF58476D1CE4E5B9L;
+                                    if (!xzInSphere) continue;
+                                    if (state.getRenderShape() != RenderShape.MODEL) continue;
                                     if (state.getBlock() instanceof FixtureBlock) continue;
                                     if (!blockMayIntersect(bx + 0.5, by + 0.5, bz + 0.5, origin, direction, center,
                                             aperture, tanHalf, maxCapRadius, maxLength, envOuter, movePad)) {
@@ -411,9 +577,8 @@ public final class SurfaceLightMeshes {
                                                 }
                                             }
                                         } else {
-                                            neighborPos.set(nx, ny, nz);
-                                            neighborState = level.getBlockState(neighborPos);
-                                            nAir = neighborState.isAir();
+                                            neighborState = BeamOcclusion.getBlockStateFast(level, nx, ny, nz);
+                                            nAir = neighborState == null || neighborState.isAir();
                                         }
                                         neighborAir[ord] = nAir;
                                         boolean covers = !nAir && neighborState.isSolidRender(level, neighborPos.set(nx, ny, nz));
@@ -451,7 +616,10 @@ public final class SurfaceLightMeshes {
                                                 activeCount, activeMask, neighborCovers,
                                                 bx, by, bz, anchorX, anchorY, anchorZ,
                                                 qx, qy, qz, qu, qv, wx, wy, wz, vis);
-                                        if (triangles >= MAX_PATCH_TRIANGLES) break outer;
+                                        if (triangles >= MAX_PATCH_TRIANGLES) {
+                                            sigComplete = false;
+                                            break outer;
+                                        }
                                         continue;
                                     }
 
@@ -474,7 +642,10 @@ public final class SurfaceLightMeshes {
                                                 fixX, fixY, fixZ, origin,
                                                 bx, by, bz, anchorX, anchorY, anchorZ,
                                                 qx, qy, qz, qu, qv, wx, wy, wz, vis);
-                                        if (triangles >= MAX_PATCH_TRIANGLES) break outer;
+                                        if (triangles >= MAX_PATCH_TRIANGLES) {
+                                            sigComplete = false;
+                                            break outer;
+                                        }
                                     }
                                 }
                             }
@@ -483,18 +654,23 @@ public final class SurfaceLightMeshes {
                 }
             }
         }
+        if (!sigComplete || activeCount == 0) {
+            worldSig = computeWorldSignature(level, minX, maxX, minY, maxY, minZ, maxZ);
+        }
 
-        VertexBuffer vbo = cached != null ? cached.vbo : null;
         boolean hasGeometry = false;
+        Patch targetPatch = cached;
+        if (targetPatch == null) {
+            targetPatch = new Patch();
+            meshes.put(key, targetPatch);
+        }
         if (buffer != null) {
             var mesh = buffer.build();
             if (mesh != null) {
                 if (triangles > 0) {
-                    if (vbo == null) {
-                        vbo = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
-                    }
-                    vbo.bind();
-                    vbo.upload(mesh);
+                    VertexBuffer uploadTarget = targetPatch.acquireUploadVbo(frameCounter);
+                    uploadTarget.bind();
+                    uploadTarget.upload(mesh);
                     VertexBuffer.unbind();
                     hasGeometry = true;
                 } else {
@@ -503,23 +679,15 @@ public final class SurfaceLightMeshes {
             }
         }
 
-        long ttl = CACHE_TTL_BASE_TICKS + Math.floorMod(key.hashCode(), CACHE_TTL_JITTER_TICKS);
-        if (cached != null) {
-            cached.update(origin, direction, center, tanHalf, maxLength, envOuter, movePad,
-                    minX, maxX, minY, maxY, minZ, maxZ, anchorX, anchorY, anchorZ,
-                    tick, tick + ttl, nowNs, vbo, hasGeometry);
-            return cached;
-        }
-        var patch = new Patch(origin, direction, center, tanHalf, maxLength, envOuter, movePad,
+        targetPatch.update(origin, direction, center, tanHalf, maxLength, envOuter, movePad,
                 minX, maxX, minY, maxY, minZ, maxZ, anchorX, anchorY, anchorZ,
-                tick, tick + ttl, nowNs, vbo);
-        patch.hasGeometry = hasGeometry;
-        meshes.put(key, patch);
-        return patch;
+                anchorX, anchorY, anchorZ, hitFaceOrd, trace.planar(), trace.allRaysHit(),
+                worldSig, tick, tick + ttl, nowNs, hasGeometry);
+        return targetPatch;
     }
 
-    private static StateQuads getOrBuildStateQuads(BlockState state, boolean opaqueFullCube,
-                                                   BlockRenderDispatcher blockRenderer, RandomSource random) {
+    static StateQuads getOrBuildStateQuads(BlockState state, boolean opaqueFullCube,
+                                           BlockRenderDispatcher blockRenderer, RandomSource random) {
         StateQuads cached = stateModelCache.get(state);
         if (cached != null) return cached;
 
@@ -758,7 +926,8 @@ public final class SurfaceLightMeshes {
         var data = model.getModelData(level, mutablePos, state, beData);
         long seed = state.getSeed(mutablePos);
         int cap = fullBox ? MAX_FULL_QUADS_PER_DIR : MAX_IRREGULAR_QUADS_PER_DIR;
-        int[] emittedPerDir = new int[6];
+        int[] emittedPerDir = EMITTED_PER_DIR_SCRATCH;
+        java.util.Arrays.fill(emittedPerDir, 0);
         int added = 0;
 
         for (int ai = 0; ai < activeCount; ai++) {
@@ -924,7 +1093,7 @@ public final class SurfaceLightMeshes {
         buffer.addVertex(x, y, z).setUv(u, v).setColor(r, g, b, a);
     }
 
-    private static final class StateQuads {
+    static final class StateQuads {
         final float[][] verts = new float[6][];
         final int[][] meta = new int[6][];
         final int[] count = new int[6];
@@ -945,27 +1114,56 @@ public final class SurfaceLightMeshes {
         double movePad;
         int minX, maxX, minY, maxY, minZ, maxZ;
         int anchorX, anchorY, anchorZ;
+        int hitPosX, hitPosY, hitPosZ, hitFaceOrd;
+        boolean buildPlanar;
+        boolean buildAllRaysHit;
+        long worldSignature;
         long tick;
         long expiresAtTick;
         long builtNanos;
         long lastUsedTick;
-        VertexBuffer vbo;
+        long lastDrawnFrame = -100L;
+        VertexBuffer vboA;
+        VertexBuffer vboB;
+        int activeVbo;
         boolean hasGeometry;
 
-        Patch(Vec3 buildOrigin, Vec3 buildDir, Vec3 buildCenter,
-              double buildTanHalf, double buildMaxLength, double buildEnvOuter, double movePad,
-              int minX, int maxX, int minY, int maxY, int minZ, int maxZ,
-              int anchorX, int anchorY, int anchorZ, long tick, long expiresAtTick, long builtNanos, VertexBuffer vbo) {
-            update(buildOrigin, buildDir, buildCenter, buildTanHalf, buildMaxLength, buildEnvOuter, movePad,
-                    minX, maxX, minY, maxY, minZ, maxZ, anchorX, anchorY, anchorZ,
-                    tick, expiresAtTick, builtNanos, vbo, vbo != null);
+        VertexBuffer activeVbo() {
+            return activeVbo == 0 ? vboA : vboB;
+        }
+
+        void markDrawn(long frame) {
+            lastDrawnFrame = frame;
+        }
+
+        VertexBuffer acquireUploadVbo(long currentFrame) {
+            VertexBuffer current = activeVbo();
+            if (current != null && (currentFrame - lastDrawnFrame) <= 4L) {
+                int nextSlot = activeVbo ^ 1;
+                if (nextSlot == 0) {
+                    if (vboA == null) vboA = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+                    activeVbo = 0;
+                    return vboA;
+                }
+                if (vboB == null) vboB = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+                activeVbo = 1;
+                return vboB;
+            }
+            if (activeVbo == 0) {
+                if (vboA == null) vboA = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+                return vboA;
+            }
+            if (vboB == null) vboB = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+            return vboB;
         }
 
         void update(Vec3 buildOrigin, Vec3 buildDir, Vec3 buildCenter,
                     double buildTanHalf, double buildMaxLength, double buildEnvOuter, double movePad,
                     int minX, int maxX, int minY, int maxY, int minZ, int maxZ,
-                    int anchorX, int anchorY, int anchorZ, long tick, long expiresAtTick, long builtNanos,
-                    VertexBuffer vbo, boolean hasGeometry) {
+                    int anchorX, int anchorY, int anchorZ,
+                    int hitPosX, int hitPosY, int hitPosZ, int hitFaceOrd,
+                    boolean buildPlanar, boolean buildAllRaysHit, long worldSignature,
+                    long tick, long expiresAtTick, long builtNanos, boolean hasGeometry) {
             this.buildOrigin = buildOrigin;
             this.buildDir = buildDir;
             this.buildCenter = buildCenter;
@@ -982,21 +1180,32 @@ public final class SurfaceLightMeshes {
             this.anchorX = anchorX;
             this.anchorY = anchorY;
             this.anchorZ = anchorZ;
+            this.hitPosX = hitPosX;
+            this.hitPosY = hitPosY;
+            this.hitPosZ = hitPosZ;
+            this.hitFaceOrd = hitFaceOrd;
+            this.buildPlanar = buildPlanar;
+            this.buildAllRaysHit = buildAllRaysHit;
+            this.worldSignature = worldSignature;
             this.tick = tick;
             this.expiresAtTick = expiresAtTick;
             this.builtNanos = builtNanos;
             this.lastUsedTick = tick;
-            this.vbo = vbo;
             this.hasGeometry = hasGeometry;
         }
 
         void close() {
-            if (vbo == null) return;
-            VertexBuffer toClose = vbo;
-            vbo = null;
+            closeOne(vboA);
+            closeOne(vboB);
+            vboA = null;
+            vboB = null;
             hasGeometry = false;
-            if (RenderSystem.isOnRenderThread()) toClose.close();
-            else RenderSystem.recordRenderCall(toClose::close);
+        }
+
+        private static void closeOne(VertexBuffer vbo) {
+            if (vbo == null) return;
+            if (RenderSystem.isOnRenderThread()) vbo.close();
+            else RenderSystem.recordRenderCall(vbo::close);
         }
     }
 }

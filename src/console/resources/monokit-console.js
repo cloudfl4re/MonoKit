@@ -1938,10 +1938,17 @@ this.monoConsole = (function () {
         let savedPose = explicitPose || null;
         let fromLocalMemory = false;
         if (!savedPose && !isRemote && host === "world" && !ignoreRemembered) {
-            let rawMem = String(monoHost.rememberedPoseJson());
-            if (rawMem) {
-                savedPose = JSON.parse(rawMem);
-                fromLocalMemory = true;
+            let rawPending = String(monoHost.pullPendingWorldState());
+            if (rawPending) {
+                savedPose = JSON.parse(rawPending);
+                fromServer = true;
+                applySharedData(savedPose, false);
+            } else {
+                let rawMem = String(monoHost.rememberedPoseJson());
+                if (rawMem) {
+                    savedPose = JSON.parse(rawMem);
+                    fromLocalMemory = true;
+                }
             }
         }
         let pose = (!savedPose && host === "world") ? W.playerPose() : null;

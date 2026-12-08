@@ -30,6 +30,7 @@ final class ConsoleLayoutStore {
 
     boolean sharedEnabled = true;
     boolean rememberPosition = true;
+    String exportDir = "";
     private final Map<String, ServerLayout> servers = new LinkedHashMap<>();
     private boolean loaded;
     private boolean dirty;
@@ -55,6 +56,9 @@ final class ConsoleLayoutStore {
             }
             if (root.has("rememberPosition") && root.get("rememberPosition").isJsonPrimitive()) {
                 rememberPosition = root.get("rememberPosition").getAsBoolean();
+            }
+            if (root.has("exportDir") && root.get("exportDir").isJsonPrimitive()) {
+                exportDir = root.get("exportDir").getAsString().trim();
             }
             if (root.has("servers") && root.get("servers").isJsonObject()) {
                 JsonObject map = root.getAsJsonObject("servers");
@@ -98,6 +102,9 @@ final class ConsoleLayoutStore {
             root.addProperty("version", 1);
             root.addProperty("sharedEnabled", sharedEnabled);
             root.addProperty("rememberPosition", rememberPosition);
+            if (exportDir != null && !exportDir.isBlank()) {
+                root.addProperty("exportDir", exportDir.trim());
+            }
             var map = new JsonObject();
             for (var entry : servers.entrySet()) {
                 map.add(entry.getKey(), entry.getValue().toJson());

@@ -58,10 +58,10 @@ public final class ServerRuntime implements AutoCloseable {
         items=new FixtureItems(plugin,messages);world=new FixtureWorld(fixtures,items,this::changed);
         scenes=new SceneManager(document,fixtures);
         stages=new StageManager(document,fixtures,scenes,sharedConsoles);
-        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,sharedConsoles,items,messages,this::changed);
         for(var level:Bukkit.getWorlds())for(var chunk:level.getLoadedChunks())world.load(chunk);
         udp=new UdpServer(settings.udpBind(),settings.udpPort(),error -> plugin.getLogger().severe(messages.text("udp_failed",error)));
         subscriptions=new SubscriptionManager(plugin,udp,fixtures);
+        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed);
         saves=new SaveCoordinator(storage,error -> plugin.getLogger().severe(messages.text("save_failed",error)));
         publish();
         web.start(java.nio.file.Path.of("lib/monokit"),settings,() -> published,this::enqueue,() -> settings.wsSecret(),error -> plugin.getLogger().severe(messages.text("gateway_failed",error)));

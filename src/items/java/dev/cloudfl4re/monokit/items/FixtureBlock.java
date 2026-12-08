@@ -324,4 +324,55 @@ public class FixtureBlock extends HorizontalDirectionalBlock implements EntityBl
             return null;
         }
     }
+
+    public static final class Speaker extends FixtureBlock {
+        public Speaker(FixtureKind kind, Properties properties) {
+            super(kind, properties);
+        }
+
+        @Override
+        protected BlockState defaultInitialState() {
+            return stateDefinition.any()
+                    .setValue(FACING, Direction.NORTH)
+                    .setValue(FixturePlacement.MOUNT, FixturePlacement.Mount.FLOOR)
+                    .setValue(FixturePlacement.PART, 0);
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            builder.add(FACING, FixturePlacement.MOUNT, FixturePlacement.PART);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext context) {
+            Direction clicked = context.getClickedFace();
+            Direction facing = clicked.getAxis().isHorizontal()
+                    ? clicked
+                    : context.getHorizontalDirection().getOpposite();
+            FixturePlacement.Mount mount = kind().isHangingSpeaker()
+                    && (clicked == Direction.DOWN || clicked.getAxis().isHorizontal())
+                    ? FixturePlacement.Mount.CEILING
+                    : FixturePlacement.Mount.FLOOR;
+            return defaultBlockState()
+                    .setValue(FACING, facing)
+                    .setValue(FixturePlacement.MOUNT, mount)
+                    .setValue(FixturePlacement.PART, 0);
+        }
+
+        @Override
+        public ItemStack getCloneItemStack(LevelReader level, BlockPos pos, BlockState state) {
+            return new ItemStack(FixtureItemRegistry.block(kind()));
+        }
+
+        @Override
+        protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+            return FixturePlacement.speakerShape(kind(), state.getValue(FixturePlacement.MOUNT),
+                    state.getValue(FixturePlacement.PART));
+        }
+
+        @Override
+        public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+            return state.getValue(FixturePlacement.PART) == 0 ? new FixtureBlockEntity(pos, state) : null;
+        }
+    }
 }

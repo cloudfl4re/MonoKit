@@ -1,0 +1,9 @@
+{
+  "multipart": [
+    {
+      "apply": {
+        "model": "monokit:block/stack_speaker"
+      }
+    }
+  ]
+}

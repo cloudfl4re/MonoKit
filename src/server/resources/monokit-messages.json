@@ -34,11 +34,14 @@
   "item_truss_3": "3格桁架",
   "item_truss": "4格桁架",
   "item_truss_corner": "三角转角桁架",
+  "item_short_speaker": "短阵音响",
+  "item_long_speaker": "长阵音响",
+  "item_stack_speaker": "落地线阵音响",
   "item_wrench": "灯光扳手",
   "item_wrench_lore": "右键切换横竖或贴墙/吸顶/立放，潜行右键切换吸附位置或条灯上/中/下",
   "orientation_vertical": "<aqua>已将 %s 切换为竖向。</aqua>",
   "orientation_horizontal": "<aqua>已将 %s 切换为横向。</aqua>",
-  "orientation_unsupported": "<yellow>桁架不支持朝向与吸附切换。</yellow>",
+  "orientation_unsupported": "<yellow>该设备不支持朝向与吸附切换。</yellow>",
   "mount_wall": "<aqua>已将 %s 切换为贴墙/水平转角吸附。</aqua>",
   "mount_ceiling": "<aqua>已将 %s 切换为吸顶吊挂。</aqua>",
   "mount_floor": "<aqua>已将 %s 切换为地面立放。</aqua>",
@@ -65,5 +68,5 @@
   "stage_unbound": "<gray>已将 %s 移出舞台 %s 并熄灭。</gray>",
   "stage_unbind_empty": "<yellow>%s 当前未接入任何舞台。</yellow>",
   "stage_binder_invalid": "<red>该绑定器对应的舞台已不存在，请在控台重新领取。</red>",
-  "stage_bind_unsupported": "<yellow>桁架不支持接入舞台。</yellow>"
+  "stage_bind_unsupported": "<yellow>该设备不支持接入舞台。</yellow>"
 }

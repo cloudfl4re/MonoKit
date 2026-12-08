@@ -45,8 +45,13 @@ public final class PlayerLightLayer extends RenderLayer<AbstractClientPlayer, Pl
         if (viewer != null && player.isInvisibleTo(viewer)) return;
 
         var worldPos = player.getPosition(partialTick);
+        double bbH = player.getBbHeight();
+        double bbW = player.getBbWidth();
+        if (!PlayerLightRenderer.isInActiveLightBounds(worldPos.x, worldPos.y + bbH * 0.5, worldPos.z, Math.max(bbH, bbW) + 1.0)) {
+            return;
+        }
         var captured = PlayerLightRenderer.beginCapture(
-                worldPos.x, worldPos.y, worldPos.z, player.getBbHeight(), player.getBbWidth());
+                worldPos.x, worldPos.y, worldPos.z, bbH, bbW);
 
         var skin = player.getSkin().texture();
         var bodyPart = captured.beginPart(skin);

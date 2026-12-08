@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +15,7 @@ public final class SharedConsoleRegistry {
     private static final long MAX_CLOCK_SKEW_MS = 60_000L;
 
     private final Map<String, SharedConsole> consoles = new LinkedHashMap<>();
+    private final LinkedHashSet<String> activeSessions = new LinkedHashSet<>();
     private long version = 1;
     private long layoutSavedAt = 0;
     private String layoutSavedBy = "";
@@ -22,6 +24,27 @@ public final class SharedConsoleRegistry {
     public synchronized long version() { return version; }
     public synchronized long layoutSavedAt() { return layoutSavedAt; }
     public synchronized String layoutSavedBy() { return layoutSavedBy; }
+    public synchronized String leaderSession() { return activeSessions.isEmpty() ? "" : activeSessions.iterator().next(); }
+    public synchronized int activeSessionCount() { return activeSessions.size(); }
+
+    public synchronized boolean registerSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return false;
+        if (!activeSessions.add(sessionId)) return false;
+        version++;
+        return true;
+    }
+
+    public synchronized boolean unregisterSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return false;
+        if (!activeSessions.remove(sessionId)) return false;
+        version++;
+        return true;
+    }
+
+    public synchronized boolean hasEarlierSession(String sessionId) {
+        if (activeSessions.isEmpty()) return false;
+        return !activeSessions.iterator().next().equals(sessionId);
+    }
 
     public synchronized boolean consumePersistedDirty() {
         if (!persistedDirty) return false;
@@ -71,8 +94,12 @@ public final class SharedConsoleRegistry {
 
     public synchronized boolean upsert(String callerSession, JsonObject data) {
         if (callerSession == null || callerSession.isBlank()) throw new IllegalArgumentException("invalid");
+        activeSessions.add(callerSession);
         boolean live = !data.has("live")
                 || (data.get("live").isJsonPrimitive() && data.get("live").getAsBoolean());
+        if (!live && hasEarlierSession(callerSession)) {
+            return false;
+        }
         SharedConsole incoming = parseEntry(data, callerSession, false);
         long serverNow = System.currentTimeMillis();
         if (live) {
@@ -87,6 +114,7 @@ public final class SharedConsoleRegistry {
         }
         SharedConsole existing = consoles.get(incoming.id);
         boolean wasRemembered = existing != null && existing.remembered;
+        boolean hadRemembered = hasRememberedConsoles();
         if (existing != null) {
             if (!live && (incoming.savedAt < existing.savedAt
                     || (incoming.savedAt == existing.savedAt && incoming.adjustedAt < existing.adjustedAt))) {
@@ -125,8 +153,11 @@ public final class SharedConsoleRegistry {
             existing.revision = ++version;
         } else {
             if (consoles.size() >= MAX_TOTAL) throw new IllegalArgumentException("invalid");
-            if (!live && incoming.remembered && incoming.savedAt < layoutSavedAt) {
+            if (!live && incoming.remembered && (hadRemembered || layoutSavedAt > 0L) && incoming.savedAt < layoutSavedAt) {
                 return false;
+            }
+            if (incoming.remembered && !hadRemembered && incoming.savedAt <= layoutSavedAt) {
+                incoming.savedAt = saturatingNext(layoutSavedAt, serverNow);
             }
             incoming.revision = ++version;
             consoles.put(incoming.id, incoming);
@@ -186,34 +217,45 @@ public final class SharedConsoleRegistry {
 
     public synchronized boolean syncLayout(String callerSession, JsonObject data) {
         if (callerSession == null || callerSession.isBlank()) throw new IllegalArgumentException("invalid");
-        long serverNow = System.currentTimeMillis();
-        long incomingSavedAt = clampClientTimestamp(getLong(data, "savedAt", 0L), serverNow);
-        if (incomingSavedAt <= 0L || incomingSavedAt <= layoutSavedAt) {
+        if (hasEarlierSession(callerSession)) {
             return false;
         }
+        if (!consoles.isEmpty() || layoutSavedAt > 0L) {
+            return false;
+        }
+        long serverNow = System.currentTimeMillis();
         String savedBy = sanitizeOwnerName(getString(data, "savedBy", "Operator"));
         var parsedList = new ArrayList<SharedConsole>();
         if (data.has("consoles") && data.get("consoles").isJsonArray()) {
             for (JsonElement element : data.getAsJsonArray("consoles")) {
                 if (!element.isJsonObject() || parsedList.size() >= MAX_SLOTS) continue;
                 SharedConsole entry = parseEntry(element.getAsJsonObject(), callerSession, true);
-                entry.savedAt = clampClientTimestamp(entry.savedAt, serverNow);
-                if (entry.savedAt <= 0L) entry.savedAt = incomingSavedAt;
-                entry.adjustedAt = clampClientTimestamp(entry.adjustedAt, serverNow);
-                if (entry.adjustedAt <= 0L) entry.adjustedAt = entry.savedAt;
                 parsedList.add(entry);
             }
         }
-        consoles.values().removeIf(c -> c.remembered);
+        if (parsedList.isEmpty()) {
+            return false;
+        }
+        activeSessions.add(callerSession);
+        long effectiveSavedAt = saturatingNext(layoutSavedAt, serverNow);
         for (var entry : parsedList) {
+            entry.savedAt = effectiveSavedAt;
+            entry.adjustedAt = effectiveSavedAt;
             entry.revision = ++version;
             consoles.put(entry.id, entry);
         }
-        layoutSavedAt = incomingSavedAt;
+        layoutSavedAt = effectiveSavedAt;
         layoutSavedBy = savedBy;
         persistedDirty = true;
         version++;
         return true;
+    }
+
+    private boolean hasRememberedConsoles() {
+        for (var c : consoles.values()) {
+            if (c.remembered) return true;
+        }
+        return false;
     }
 
     public synchronized boolean removeBySession(String sessionId) {
@@ -224,7 +266,9 @@ public final class SharedConsoleRegistry {
     }
 
     public synchronized boolean clearTemporaryForSession(String sessionId) {
-        return removeBySession(sessionId);
+        boolean removed = removeBySession(sessionId);
+        boolean unregistered = unregisterSession(sessionId);
+        return removed || unregistered;
     }
 
     public synchronized boolean clearStage(String stageId) {

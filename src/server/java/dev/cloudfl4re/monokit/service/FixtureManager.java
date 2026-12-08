@@ -434,7 +434,7 @@ public final class FixtureManager {
         if (at(world, x, y, z) != null) throw new IllegalArgumentException("occupied");
         var record = new FixtureRecord(UUID.randomUUID(), world, x, y, z, kind, facing);
         record.vertical = vertical && kind.supportsVertical();
-        record.mount = kind.supportsMount() ? FixtureWorld.normalizeMount(mount) : "floor";
+        record.mount = (kind.supportsMount() || kind.isHangingSpeaker()) ? FixtureWorld.normalizeMount(mount) : "floor";
         record.slot = kind == FixtureKind.LINE && ("top".equals(slot) || "middle".equals(slot)) ? slot : "bottom";
         long now = System.currentTimeMillis();
         record.setState(record.state.withEffect(record.state.effect().restart(now), ++revision));

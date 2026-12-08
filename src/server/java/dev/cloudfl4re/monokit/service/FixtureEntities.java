@@ -117,7 +117,7 @@ final class FixtureEntities {
                 if (!displays.contains(record.id)) display(record, world);
                 record.loaded = true;
             }
-            for (var offset : FixtureFootprint.cells(record.kind, record.facing)) {
+            for (var offset : FixtureFootprint.cells(record.kind, record.facing, record.mount)) {
                 var cell = new Cell(record.id, record.x + offset.x(), record.y + offset.y(), record.z + offset.z());
                 if (cell.x >> 4 == chunk.getX() && cell.z >> 4 == chunk.getZ() && !hitboxes.contains(cell)) {
                     hitbox(record, new Location(world, cell.x, cell.y, cell.z));

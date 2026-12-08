@@ -12,15 +12,19 @@ import dev.cloudfl4re.monokit.service.FixtureManager;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class SubscriptionManager {
+    private static final int MAX_EXTERNAL_VIEWERS = 32;
+    private static final long EXTERNAL_IDLE_TIMEOUT_MS = 60_000L;
     private final JavaPlugin plugin;
     private final UdpServer udp;
     private final FixtureManager fixtures;
     private final HashMap<UUID,Viewer> viewers=new HashMap<>();
+    private final ConcurrentHashMap<String, ExternalViewer> externalViewers = new ConcurrentHashMap<>();
     private long generation;
     public SubscriptionManager(JavaPlugin plugin,UdpServer udp,FixtureManager fixtures){this.plugin=plugin;this.udp=udp;this.fixtures=fixtures;}
     public void login(Player player,ServerSettings.Snapshot settings){
@@ -53,6 +57,59 @@ public final class SubscriptionManager {
         message.addProperty("ws",settings.wsEndpoint());send(player,message);
     }
     public void logout(UUID id){udp.remove(id);viewers.remove(id);}
+    public JsonObject subscribeExternal(String wsSessionId, String label, String stageId, String dimension,
+                                        ServerSettings.Snapshot settings) {
+        if (wsSessionId == null || wsSessionId.isBlank()) throw new IllegalArgumentException("invalid");
+        unsubscribeExternal(wsSessionId);
+        long now = System.currentTimeMillis();
+        pruneExpiredExternal(now);
+        if (externalViewers.size() >= MAX_EXTERNAL_VIEWERS) throw new IllegalArgumentException("invalid");
+        String safeLabel = (label == null || label.isBlank()) ? "Desktop" : label.trim();
+        if (safeLabel.length() > 32) safeLabel = safeLabel.substring(0, 32);
+        String safeStage = stageId == null ? "" : stageId.trim();
+        String safeDim = dimension == null ? "" : dimension.trim();
+        UdpSession session = udp.createExternal(safeLabel);
+        ExternalViewer viewer = new ExternalViewer(wsSessionId, session, safeStage, safeDim, now);
+        viewer.session.updates = computeExternalUpdates(viewer);
+        externalViewers.put(wsSessionId, viewer);
+
+        var result = new JsonObject();
+        result.addProperty("id", session.id.toString());
+        result.addProperty("key", java.util.Base64.getEncoder().encodeToString(session.key));
+        result.addProperty("host", settings.advertisedHost());
+        result.addProperty("port", settings.advertisedPort());
+        result.addProperty("lastClientSequence", session.clientSequence);
+        return result;
+    }
+
+    public void unsubscribeExternal(String wsSessionId) {
+        if (wsSessionId == null || wsSessionId.isBlank()) return;
+        ExternalViewer removed = externalViewers.remove(wsSessionId);
+        if (removed != null) {
+            udp.removeSession(removed.session.id);
+        }
+    }
+
+    private void pruneExpiredExternal(long now) {
+        for (var entry : externalViewers.entrySet()) {
+            ExternalViewer v = entry.getValue();
+            long activeAt = Math.max(v.createdAt, v.session.lastSeen);
+            if (now - activeAt > EXTERNAL_IDLE_TIMEOUT_MS) {
+                if (externalViewers.remove(entry.getKey(), v)) {
+                    udp.removeSession(v.session.id);
+                }
+            }
+        }
+    }
+
+    private List<RenderUpdate> computeExternalUpdates(ExternalViewer viewer) {
+        return fixtures.all().stream()
+                .filter(f -> (viewer.stageId.isEmpty() || viewer.stageId.equals(f.stageId))
+                        && (viewer.dimension.isEmpty() || viewer.dimension.equals(f.dimension)))
+                .map(f -> new RenderUpdate(f.id, fixtures.renderState(f)))
+                .toList();
+    }
+
     public void update(int range){
         for(var player:Bukkit.getOnlinePlayers()){
             var viewer=viewers.get(player.getUniqueId());if(viewer==null)continue;
@@ -85,24 +142,37 @@ public final class SubscriptionManager {
             }
             if(!directoryResent){
                 for(var f:visible){
-                    if(f.type()!=FixtureKind.FOLLOW)continue;
-                    String target=f.state.followTarget()==null?"":f.state.followTarget();
-                    if(!target.equals(viewer.sentFollow.get(f.id))){
-                        var message=new JsonObject();
-                        message.addProperty("type","follow");
-                        message.addProperty("id",f.id.toString());
-                        message.addProperty("target",target);
-                        send(player,message);
-                        viewer.sentFollow.put(f.id,target);
+                    if(f.type()==FixtureKind.FOLLOW){
+                        String target=f.state.followTarget()==null?"":f.state.followTarget();
+                        if(!target.equals(viewer.sentFollow.get(f.id))){
+                            var message=new JsonObject();
+                            message.addProperty("type","follow");
+                            message.addProperty("id",f.id.toString());
+                            message.addProperty("target",target);
+                            send(player,message);
+                            viewer.sentFollow.put(f.id,target);
+                        }
                     }
                 }
             }
             viewer.session.updates=visible.stream().map(f -> new RenderUpdate(f.id,fixtures.renderState(f))).toList();
         }
+        if (!externalViewers.isEmpty()) {
+            pruneExpiredExternal(System.currentTimeMillis());
+            for (ExternalViewer ext : externalViewers.values()) {
+                ext.session.updates = computeExternalUpdates(ext);
+            }
+        }
     }
     private static double square(double value){return value*value;}
     private void send(Player player,JsonObject value){player.sendPluginMessage(plugin,PluginWire.CHANNEL,PluginWire.encode(value.toString()));}
-    public void clear(){viewers.clear();}
+    public void clear(){
+        viewers.clear();
+        for (ExternalViewer ext : externalViewers.values()) {
+            udp.removeSession(ext.session.id);
+        }
+        externalViewers.clear();
+    }
 
     private static final class Viewer {
         final UdpSession session;
@@ -111,5 +181,21 @@ public final class SubscriptionManager {
         long lastSync;
 
         Viewer(UdpSession session) { this.session = session; }
+    }
+
+    private static final class ExternalViewer {
+        final String wsSessionId;
+        final UdpSession session;
+        final String stageId;
+        final String dimension;
+        final long createdAt;
+
+        ExternalViewer(String wsSessionId, UdpSession session, String stageId, String dimension, long createdAt) {
+            this.wsSessionId = wsSessionId;
+            this.session = session;
+            this.stageId = stageId;
+            this.dimension = dimension;
+            this.createdAt = createdAt;
+        }
     }
 }

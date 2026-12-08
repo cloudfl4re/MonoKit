@@ -13,7 +13,65 @@ neoForge {
     mods { monokit_console { sourceSet(sourceSets.main) } }
 }
 tasks.named('processResources') {
+    def props = [mod_version: project.mod_version, neo_version_range: project.neo_version_range]
+    inputs.properties(props)
     filesMatching('META-INF/neoforge.mods.toml') {
-        expand(mod_version: project.mod_version)
+        expand(props)
+    }
+}
+
+def embeddedClientJars = rootProject.fileTree('lib/client') { include '*.jar' }
+def arclibJar = rootProject.file('lib/client/arclib-1.21.1-neoforge-1.0.0.jar')
+def jarJarMetaDir = layout.buildDirectory.dir('generated/mkcJarJar')
+
+def generateMkcJarJarMetadata = tasks.register('generateMkcJarJarMetadata') {
+    outputs.dir(jarJarMetaDir)
+    doLast {
+        def metaFile = jarJarMetaDir.get().file('META-INF/jarjar/metadata.json').asFile
+        metaFile.parentFile.mkdirs()
+        def entries = [
+            [
+                identifier: [group: 'com.github.squi2rel.arclib', artifact: 'arclib'],
+                version: [range: '[1.0.0,)', artifactVersion: '1.0.0'],
+                path: 'META-INF/jars/arclib-1.21.1-neoforge-1.0.0.jar'
+            ],
+            [
+                identifier: [group: 'com.github.squi2rel.arclib3d', artifact: 'arclib-3d'],
+                version: [range: '[1.0.0,)', artifactVersion: '1.0.0'],
+                path: 'META-INF/jars/arclib-3d-1.21.1-neoforge-1.0.0.jar'
+            ],
+            [
+                identifier: [group: 'com.github.squi2rel.arcworld', artifact: 'arcworld'],
+                version: [range: '[1.0.0,)', artifactVersion: '1.0.0'],
+                path: 'META-INF/jars/arcworld-1.21.1-neoforge-1.0.0.jar'
+            ],
+            [
+                identifier: [group: 'com.github.squi2rel.shadertransformer', artifact: 'shader-transformer'],
+                version: [range: '[0.1.0-SNAPSHOT,)', artifactVersion: '0.1.0-SNAPSHOT'],
+                path: 'META-INF/jars/shader-transformer-1.21.1-neoforge-0.1.0-SNAPSHOT.jar'
+            ],
+            [
+                identifier: [group: 'org.mozilla', artifact: 'rhino'],
+                version: [range: '[1.9.1,)', artifactVersion: '1.9.1'],
+                path: 'META-INF/jars/rhino-1.9.1.jar'
+            ]
+        ]
+        metaFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([jars: entries]))
+    }
+}
+
+tasks.named('jarJar') {
+    enabled = false
+}
+
+tasks.named('jar', Jar) {
+    dependsOn generateMkcJarJarMetadata
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(jarJarMetaDir)
+    from(embeddedClientJars) {
+        into 'META-INF/jars'
+    }
+    from(zipTree(arclibJar)) {
+        include 'META-INF/jars/rhino-*.jar'
     }
 }

@@ -35,6 +35,8 @@ public final class PlayerLightRenderer {
     private static int capturedCount;
     private static boolean worldEntityPass;
     private static int nonLaserActiveState = -1;
+    private static double activeMinX, activeMinY, activeMinZ;
+    private static double activeMaxX, activeMaxY, activeMaxZ;
 
     private static final Vector3f TMP_ORIGIN = new Vector3f();
     private static final Vector3f TMP_DIR = new Vector3f();
@@ -74,14 +76,39 @@ public final class PlayerLightRenderer {
         return nonLaserActiveState == 1;
     }
 
+    static boolean isInActiveLightBounds(double x, double y, double z, double pad) {
+        return x >= activeMinX - pad && x <= activeMaxX + pad
+                && y >= activeMinY - pad && y <= activeMaxY + pad
+                && z >= activeMinZ - pad && z <= activeMaxZ + pad;
+    }
+
     private static boolean detectActiveNonLaserLight() {
+        boolean any = false;
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
         for (var fixture : ClientFixtures.all()) {
             var kind = fixture.kind();
             if (!kind.emitsLight() || kind == FixtureKind.LASER) continue;
             var state = FixtureAnimation.evaluate(fixture.id());
-            if (state != null && state.brightness() > 0.002) return true;
+            if (state == null || state.brightness() <= 0.002) continue;
+            double reach = (kind == FixtureKind.Q7 || kind == FixtureKind.LINE)
+                    ? (PANEL_MAX_RANGE + 1.5)
+                    : (state.length() + SPOT_MAX_CAP_RADIUS * BeamFootprint.HALO + 2.0);
+            var pos = fixture.pos();
+            double cx = pos.getX() + 0.5, cy = pos.getY() + 0.5, cz = pos.getZ() + 0.5;
+            if (cx - reach < minX) minX = cx - reach;
+            if (cy - reach < minY) minY = cy - reach;
+            if (cz - reach < minZ) minZ = cz - reach;
+            if (cx + reach > maxX) maxX = cx + reach;
+            if (cy + reach > maxY) maxY = cy + reach;
+            if (cz + reach > maxZ) maxZ = cz + reach;
+            any = true;
         }
-        return false;
+        if (any) {
+            activeMinX = minX; activeMinY = minY; activeMinZ = minZ;
+            activeMaxX = maxX; activeMaxY = maxY; activeMaxZ = maxZ;
+        }
+        return any;
     }
 
     static CapturedPlayer beginCapture(double worldX, double worldY, double worldZ, double bbHeight, double bbWidth) {
@@ -206,9 +233,8 @@ public final class PlayerLightRenderer {
             int ignX = ignore.getX(), ignY = ignore.getY(), ignZ = ignore.getZ();
             int inCone = 0;
             int visible = 0;
-            double[] sampleYs = { sy0, sy1, sy2 };
             for (int k = 0; k < 3; k++) {
-                double sy = sampleYs[k];
+                double sy = k == 0 ? sy0 : (k == 1 ? sy1 : sy2);
                 if (spotlightBoundsIntersects(origin.x, origin.y, origin.z,
                         direction.x, direction.y, direction.z,
                         aperture, tanHalf, SPOT_MAX_CAP_RADIUS, maxLen,
@@ -233,14 +259,26 @@ public final class PlayerLightRenderer {
             }
 
             ensureStateBound(stateBound);
-            var right = BeamFootprint.rightOf(direction);
-            var up = direction.cross(right).normalize();
+            double ddx = direction.x, ddy = direction.y, ddz = direction.z;
+            double rrx, rry, rrz;
+            if (Math.abs(ddy) > 0.98) {
+                rrx = 0.0; rry = ddz; rrz = -ddy;
+            } else {
+                rrx = -ddz; rry = 0.0; rrz = ddx;
+            }
+            double rrLen = Math.sqrt(rrx * rrx + rry * rry + rrz * rrz);
+            if (rrLen > 1e-9) { rrx /= rrLen; rry /= rrLen; rrz /= rrLen; }
+            double uux = ddy * rrz - ddz * rry;
+            double uuy = ddz * rrx - ddx * rrz;
+            double uuz = ddx * rry - ddy * rrx;
+            double uuLen = Math.sqrt(uux * uux + uuy * uuy + uuz * uuz);
+            if (uuLen > 1e-9) { uux /= uuLen; uuy /= uuLen; uuz /= uuLen; }
 
             TMP_ORIGIN.set((float) (origin.x - camera.x), (float) (origin.y - camera.y), (float) (origin.z - camera.z));
             poseMat.transformPosition(TMP_ORIGIN);
-            setNormalizedDir(normalMat, direction, TMP_DIR);
-            setNormalizedDir(normalMat, right, TMP_RIGHT);
-            setNormalizedDir(normalMat, up, TMP_UP);
+            setNormalizedDir(normalMat, ddx, ddy, ddz, TMP_DIR);
+            setNormalizedDir(normalMat, rrx, rry, rrz, TMP_RIGHT);
+            setNormalizedDir(normalMat, uux, uuy, uuz, TMP_UP);
 
             if (lightOriginU != null) lightOriginU.set(TMP_ORIGIN.x, TMP_ORIGIN.y, TMP_ORIGIN.z);
             if (lightDirU != null) lightDirU.set(TMP_DIR.x, TMP_DIR.y, TMP_DIR.z);
@@ -271,8 +309,8 @@ public final class PlayerLightRenderer {
 
             var origin = PanelWashMeshes.lightWorldOrigin(fixture, level);
             var forwardDir = PanelWashMeshes.facingDirection(fixture.facing());
-            var forward = Vec3.atLowerCornerOf(forwardDir.getNormal());
-            if (!panelBoundsIntersects(origin.x, origin.y, origin.z, forward.x, forward.y, forward.z,
+            double fx = forwardDir.getStepX(), fy = forwardDir.getStepY(), fz = forwardDir.getStepZ();
+            if (!panelBoundsIntersects(origin.x, origin.y, origin.z, fx, fy, fz,
                     px, centerY, pz, bodySphereR)) {
                 continue;
             }
@@ -288,7 +326,7 @@ public final class PlayerLightRenderer {
             ensureStateBound(stateBound);
             TMP_ORIGIN.set((float) (origin.x - camera.x), (float) (origin.y - camera.y), (float) (origin.z - camera.z));
             poseMat.transformPosition(TMP_ORIGIN);
-            setNormalizedDir(normalMat, forward, TMP_DIR);
+            setNormalizedDir(normalMat, fx, fy, fz, TMP_DIR);
 
             if (lightOriginU != null) lightOriginU.set(TMP_ORIGIN.x, TMP_ORIGIN.y, TMP_ORIGIN.z);
             if (lightDirU != null) lightDirU.set(TMP_DIR.x, TMP_DIR.y, TMP_DIR.z);
@@ -305,8 +343,8 @@ public final class PlayerLightRenderer {
         }
     }
 
-    private static void setNormalizedDir(Matrix3f normalMat, Vec3 v, Vector3f out) {
-        out.set((float) v.x, (float) v.y, (float) v.z);
+    private static void setNormalizedDir(Matrix3f normalMat, double vx, double vy, double vz, Vector3f out) {
+        out.set((float) vx, (float) vy, (float) vz);
         normalMat.transform(out);
         if (out.lengthSquared() > 1e-6f) out.normalize();
     }

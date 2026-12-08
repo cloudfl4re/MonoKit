@@ -17,7 +17,7 @@ public final class FixtureAnimation {
     private static final HashMap<UUID, Transition> TRANSITIONS = new HashMap<>();
     private static final HashMap<UUID, EffectEvaluator.Output> FRAME_OUTPUTS = new HashMap<>();
     private static final HashMap<UUID, FollowSmooth> FOLLOW_SMOOTH = new HashMap<>();
-    private static long frameTime;
+    private static double frameTime;
     private static long lastFrameNanos;
     private static double frameDeltaSec = 1.0 / 60.0;
     private static float partialTick = 1.0f;
@@ -28,7 +28,7 @@ public final class FixtureAnimation {
 
     public static void beginFrame() {
         FRAME_OUTPUTS.clear();
-        frameTime = System.currentTimeMillis();
+        frameTime = ClientUdp.smoothNowMs();
         long nowNanos = System.nanoTime();
         if (lastFrameNanos == 0L) {
             frameDeltaSec = 1.0 / 60.0;
@@ -54,7 +54,7 @@ public final class FixtureAnimation {
             FOLLOW_SMOOTH.remove(id);
             return null;
         }
-        long now = frameTime;
+        double now = frameTime;
         var transition = TRANSITIONS.get(id);
         if (transition == null) {
             transition = new Transition(received.state(), received.state(), now);
@@ -66,7 +66,8 @@ public final class FixtureAnimation {
             transition = new Transition(snap ? received.state() : current, received.state(), now);
             TRANSITIONS.put(id, transition);
         }
-        var output = EffectEvaluator.evaluate(interpolate(transition, now), serverTime);
+        var interpolated = interpolate(transition, now);
+        var output = EffectEvaluator.evaluate(interpolated, serverTime);
         double effBrightness = output.brightness() * visibility;
         double outPan = output.pan();
         double outTilt = output.tilt();
@@ -136,10 +137,13 @@ public final class FixtureAnimation {
             FOLLOW_SMOOTH.remove(id);
         }
 
-        var result = new EffectEvaluator.Output(output.color(), effBrightness,
-                outPan, outTilt, output.angle(), outLen,
-                output.beamCount(), output.fanAngle(), output.fanRoll(), output.thickness(),
-                output.laserSheet(), output.flow());
+        EffectEvaluator.Output result = (effBrightness == output.brightness()
+                && outPan == output.pan() && outTilt == output.tilt() && outLen == output.length())
+                ? output
+                : new EffectEvaluator.Output(output.color(), effBrightness,
+                        outPan, outTilt, output.angle(), outLen,
+                        output.beamCount(), output.fanAngle(), output.fanRoll(), output.thickness(),
+                        output.laserSheet(), output.flow());
         FRAME_OUTPUTS.put(id, result);
         return result;
     }
@@ -157,7 +161,7 @@ public final class FixtureAnimation {
         return null;
     }
 
-    private static LightingState interpolate(Transition transition, long now) {
+    private static LightingState interpolate(Transition transition, double now) {
         var from = transition.from();
         var to = transition.target();
         double t = Math.clamp((now - transition.start()) / 120.0, 0, 1);
@@ -208,7 +212,7 @@ public final class FixtureAnimation {
         lastFrameNanos = 0L;
     }
 
-    private record Transition(LightingState from, LightingState target, long start) {}
+    private record Transition(LightingState from, LightingState target, double start) {}
 
     private static final class FollowSmooth {
         double pan;

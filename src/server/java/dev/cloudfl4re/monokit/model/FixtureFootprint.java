@@ -6,8 +6,21 @@ public final class FixtureFootprint {
     private FixtureFootprint() {}
 
     public static List<Cell> cells(String kind, String facing) {
+        return cells(kind, facing, "floor");
+    }
+
+    public static List<Cell> cells(String kind, String facing, String mount) {
         if ("truss_vertical".equals(kind)) {
             return spanCells(4, "down".equals(facing) ? "down" : "up");
+        }
+        if ("short_speaker".equals(kind)) {
+            return spanCells(3, "ceiling".equalsIgnoreCase(mount) ? "down" : "up");
+        }
+        if ("long_speaker".equals(kind)) {
+            return spanCells(5, "ceiling".equalsIgnoreCase(mount) ? "down" : "up");
+        }
+        if ("stack_speaker".equals(kind)) {
+            return spanCells(3, "up");
         }
         int len = switch (kind == null ? "" : kind) {
             case "truss_1" -> 1;
@@ -39,7 +52,7 @@ public final class FixtureFootprint {
     }
 
     public static boolean contains(FixtureRecord fixture, int x, int y, int z) {
-        return cells(fixture.kind, fixture.facing).stream()
+        return cells(fixture.kind, fixture.facing, fixture.mount).stream()
                 .anyMatch(c -> fixture.x + c.x() == x && fixture.y + c.y() == y && fixture.z + c.z() == z);
     }
 

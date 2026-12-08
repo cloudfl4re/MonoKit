@@ -20,7 +20,10 @@ import org.joml.Vector4f;
 
 public final class GlareRenderer {
     private static final int MAX_LOCAL_FLARES = 8;
-    private static final HashMap<Key, Double> smoothedOcclusion = new HashMap<>();
+    private static final long VIS_RECHECK_BASE_NS = 33_000_000L;
+    private static final double CAM_MOVE_RECHECK_SQ = 0.20 * 0.20;
+    private static final double ORIGIN_MOVE_RECHECK_SQ = 0.12 * 0.12;
+    private static final HashMap<Key, OcclusionState> smoothedOcclusion = new HashMap<>();
     private static final ArrayList<Source> sources = new ArrayList<>();
     private static final HashSet<Key> activeKeys = new HashSet<>();
     private static final Vector4f clipScratch = new Vector4f();
@@ -66,7 +69,7 @@ public final class GlareRenderer {
             double aperture = trace.aperture();
             evaluateEmitter(minecraft.level, minecraft.player, trace.fixtureId(), trace.fixturePos(), trace.emitter(),
                     trace.origin(), trace.direction(), aperture, state.color(), state.brightness(), state.angle(),
-                    state.length(), false, camera, lookX, lookY, lookZ, pose, modelView, projection, smoothRate);
+                    state.length(), false, camera, lookX, lookY, lookZ, pose, modelView, projection, smoothRate, now);
         }
 
         for (var laser : BeamOcclusion.activeLasers()) {
@@ -98,7 +101,7 @@ public final class GlareRenderer {
             if (bestDir != null) {
                 evaluateEmitter(minecraft.level, minecraft.player, laser.fixtureId(), laser.fixturePos(), laser.emitter(),
                         origin, bestDir, 0, state.color(), state.brightness(), 0.5, state.length(), true,
-                        camera, lookX, lookY, lookZ, pose, modelView, projection, smoothRate);
+                        camera, lookX, lookY, lookZ, pose, modelView, projection, smoothRate, now);
             }
         }
 
@@ -173,7 +176,7 @@ public final class GlareRenderer {
                                         Vec3 origin, Vec3 direction, double aperture, int color, double brightness,
                                         double angle, double maxLength, boolean laser,
                                         Vec3 camera, double lookX, double lookY, double lookZ,
-                                        Matrix4f pose, Matrix4f modelView, Matrix4f projection, double smoothRate) {
+                                        Matrix4f pose, Matrix4f modelView, Matrix4f projection, double smoothRate, long nowNs) {
         float red = ((color >> 16) & 255) / 255f;
         float green = ((color >> 8) & 255) / 255f;
         float blue = (color & 255) / 255f;
@@ -213,14 +216,42 @@ public final class GlareRenderer {
         projection.transform(clipScratch);
         if (clipScratch.w <= 0.01f) return;
 
-        double targetOcclusion = visibility(level, player, fixturePos, origin, direction, aperture, camera);
         var key = new Key(fixtureId, emitter);
-        double prev = smoothedOcclusion.getOrDefault(key, targetOcclusion);
-        double occlusion = prev + (targetOcclusion - prev) * smoothRate;
-        smoothedOcclusion.put(key, occlusion);
+        var occState = smoothedOcclusion.get(key);
+        double targetOcclusion;
+        if (occState == null) {
+            targetOcclusion = visibility(level, fixturePos, origin, direction, aperture, camera);
+            occState = new OcclusionState(targetOcclusion, nowNs, camera.x, camera.y, camera.z, origin.x, origin.y, origin.z);
+            smoothedOcclusion.put(key, occState);
+        } else {
+            long interval = VIS_RECHECK_BASE_NS + Math.floorMod(key.hashCode(), 17) * 1_000_000L;
+            double camDx = camera.x - occState.lastCamX;
+            double camDy = camera.y - occState.lastCamY;
+            double camDz = camera.z - occState.lastCamZ;
+            double orgDx = origin.x - occState.lastOrgX;
+            double orgDy = origin.y - occState.lastOrgY;
+            double orgDz = origin.z - occState.lastOrgZ;
+            boolean needRecheck = (nowNs - occState.lastSampleNanos) >= interval
+                    || (camDx * camDx + camDy * camDy + camDz * camDz) >= CAM_MOVE_RECHECK_SQ
+                    || (orgDx * orgDx + orgDy * orgDy + orgDz * orgDz) >= ORIGIN_MOVE_RECHECK_SQ;
+            if (needRecheck) {
+                targetOcclusion = visibility(level, fixturePos, origin, direction, aperture, camera);
+                occState.cachedVis = targetOcclusion;
+                occState.lastSampleNanos = nowNs;
+                occState.lastCamX = camera.x;
+                occState.lastCamY = camera.y;
+                occState.lastCamZ = camera.z;
+                occState.lastOrgX = origin.x;
+                occState.lastOrgY = origin.y;
+                occState.lastOrgZ = origin.z;
+            } else {
+                targetOcclusion = occState.cachedVis;
+            }
+            occState.smoothed += (targetOcclusion - occState.smoothed) * smoothRate;
+        }
         activeKeys.add(key);
 
-        double intensity = rawIntensity * occlusion;
+        double intensity = rawIntensity * occState.smoothed;
         if (intensity <= 0.002) return;
 
         double distScale = Math.clamp(1.15 / Math.pow(Math.max(distance, 2.0) / 8.0, 0.3), 0.72, 1.45);
@@ -243,32 +274,67 @@ public final class GlareRenderer {
         BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
-    private static double visibility(Level level, Player player, BlockPos ignore, Vec3 origin, Vec3 direction, double aperture, Vec3 camera) {
-        if (aperture <= 0.02) return clear(level, player, ignore, origin, camera) ? 1.0 : 0.0;
-        var right = BeamFootprint.rightOf(direction);
-        var up = direction.cross(right).normalize();
+    private static double visibility(Level level, BlockPos ignore, Vec3 origin, Vec3 direction, double aperture, Vec3 camera) {
+        boolean hasIgn = ignore != null;
+        int ix = hasIgn ? ignore.getX() : 0;
+        int iy = hasIgn ? ignore.getY() : 0;
+        int iz = hasIgn ? ignore.getZ() : 0;
+        double ox = origin.x, oy = origin.y, oz = origin.z;
+        double cx = camera.x, cy = camera.y, cz = camera.z;
+        if (aperture <= 0.02) {
+            return !BeamOcclusion.isOccluded(level, ox, oy, oz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0) ? 1.0 : 0.0;
+        }
+        double dx = direction.x, dy = direction.y, dz = direction.z;
+        double rx, ry, rz;
+        if (Math.abs(dy) > 0.98) {
+            rx = 0.0; ry = dz; rz = -dy;
+        } else {
+            rx = -dz; ry = 0.0; rz = dx;
+        }
+        double rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (rLen > 1e-9) { rx /= rLen; ry /= rLen; rz /= rLen; }
+        double ux = dy * rz - dz * ry;
+        double uy = dz * rx - dx * rz;
+        double uz = dx * ry - dy * rx;
+        double uLen = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        if (uLen > 1e-9) { ux /= uLen; uy /= uLen; uz /= uLen; }
         double offset = aperture * 0.5;
+        double rox = rx * offset, roy = ry * offset, roz = rz * offset;
+        double uox = ux * offset, uoy = uy * offset, uoz = uz * offset;
         int clearCount = 0;
-        if (clear(level, player, ignore, origin, camera)) clearCount++;
-        if (clear(level, player, ignore, origin.add(right.scale(offset)), camera)) clearCount++;
-        if (clear(level, player, ignore, origin.add(right.scale(-offset)), camera)) clearCount++;
-        if (clear(level, player, ignore, origin.add(up.scale(offset)), camera)) clearCount++;
-        if (clear(level, player, ignore, origin.add(up.scale(-offset)), camera)) clearCount++;
+        if (!BeamOcclusion.isOccluded(level, ox, oy, oz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0)) clearCount++;
+        if (!BeamOcclusion.isOccluded(level, ox + rox, oy + roy, oz + roz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0)) clearCount++;
+        if (!BeamOcclusion.isOccluded(level, ox - rox, oy - roy, oz - roz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0)) clearCount++;
+        if (!BeamOcclusion.isOccluded(level, ox + uox, oy + uoy, oz + uoz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0)) clearCount++;
+        if (!BeamOcclusion.isOccluded(level, ox - uox, oy - uoy, oz - uoz, cx, cy, cz, hasIgn, ix, iy, iz, false, 0, 0, 0)) clearCount++;
         return clearCount / 5.0;
-    }
-
-    private static boolean clear(Level level, Player player, BlockPos ignore, Vec3 from, Vec3 to) {
-        return !BeamOcclusion.isOccluded(level, from.x, from.y, from.z, to.x, to.y, to.z,
-                ignore != null,
-                ignore != null ? ignore.getX() : 0,
-                ignore != null ? ignore.getY() : 0,
-                ignore != null ? ignore.getZ() : 0,
-                false, 0, 0, 0);
     }
 
     private static double smoothstep(double edge0, double edge1, double value) {
         double x = Math.clamp((value - edge0) / (edge1 - edge0), 0, 1);
         return x * x * (3 - 2 * x);
+    }
+
+    private static final class OcclusionState {
+        double smoothed;
+        double cachedVis;
+        long lastSampleNanos;
+        double lastCamX, lastCamY, lastCamZ;
+        double lastOrgX, lastOrgY, lastOrgZ;
+
+        OcclusionState(double initialVis, long sampleNanos,
+                       double camX, double camY, double camZ,
+                       double orgX, double orgY, double orgZ) {
+            this.smoothed = initialVis;
+            this.cachedVis = initialVis;
+            this.lastSampleNanos = sampleNanos;
+            this.lastCamX = camX;
+            this.lastCamY = camY;
+            this.lastCamZ = camZ;
+            this.lastOrgX = orgX;
+            this.lastOrgY = orgY;
+            this.lastOrgZ = orgZ;
+        }
     }
 
     private record Key(UUID id, int emitter) {}

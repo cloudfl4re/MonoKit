@@ -43,8 +43,9 @@ public final class ConsoleHost {
     private static String lastDimension = "";
     private static String lastSessionId = "";
     private static boolean initialSyncDone;
+    private static boolean initialAdoptPending;
     private static boolean serverLayoutAdopted;
-    private static long pendingSyncLayoutTarget;
+    private static boolean pendingSyncLayout;
     private static long pendingSyncLayoutUntil;
     private static final Set<Integer> SERVER_SLOTS = new HashSet<>();
 
@@ -114,6 +115,21 @@ public final class ConsoleHost {
         return STORE.rememberPosition;
     }
 
+    public static String currentSnapshotJson() {
+        return connection != null ? connection.snapshot() : "";
+    }
+
+    public static String exportDirOverride() {
+        STORE.ensureLoaded();
+        return STORE.exportDir == null ? "" : STORE.exportDir;
+    }
+
+    public static void setExportDirOverride(String dir) {
+        STORE.ensureLoaded();
+        STORE.exportDir = dir == null ? "" : dir.trim();
+        STORE.saveNow();
+    }
+
     public static void tick() {
         STORE.ensureLoaded();
         STORE.flushIfDue();
@@ -132,23 +148,48 @@ public final class ConsoleHost {
         if (!sid.equals(lastSessionId)) {
             lastSessionId = sid;
             initialSyncDone = false;
+            initialAdoptPending = false;
             serverLayoutAdopted = false;
-            pendingSyncLayoutTarget = 0L;
+            pendingSyncLayout = false;
             pendingSyncLayoutUntil = 0L;
             lastReconciledSharedVer = -1;
             SERVER_SLOTS.clear();
+            for (var inst : INSTANCES) {
+                inst.lastAppliedRevision = 0L;
+            }
+            for (var remote : REMOTES.values()) {
+                remote.lastAppliedRevision = 0L;
+            }
         }
         if (!connection.hasReceivedState()) return;
         if (connection.serverSupportsShared() && sid.isEmpty()) return;
+        if (STORE.sharedEnabled && connection.serverSupportsShared()
+                && connection.serverSupportsSessionOrder()
+                && connection.sharedLeaderSession().isEmpty()) {
+            return;
+        }
 
         if (!initialSyncDone) {
             initialSyncDone = true;
-            performInitialTimestampSync(dim);
+            performInitialSync(dim, sid);
+        }
+
+        long sv = connection.sharedConsolesVersion();
+        boolean shouldReconcile = sv != lastReconciledSharedVer || !dim.equals(lastDimension);
+        if (!shouldReconcile && pendingSyncLayout && System.currentTimeMillis() >= pendingSyncLayoutUntil) {
+            pendingSyncLayout = false;
+            serverLayoutAdopted = true;
+            initialAdoptPending = true;
+            shouldReconcile = true;
+        }
+        if (shouldReconcile) {
+            lastReconciledSharedVer = sv;
+            lastDimension = dim;
+            reconcileShared(dim, sid);
         }
 
         if (STORE.sharedEnabled && "connected".equals(connection.status())
-                && connection.serverSupportsShared() && pendingSyncLayoutTarget == 0L
-                && (!STORE.rememberPosition || serverLayoutAdopted || connection.sharedSavedAt() == 0L)) {
+                && connection.serverSupportsShared() && !pendingSyncLayout && serverLayoutAdopted) {
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.needsUpload && inst.visible && "world".equals(inst.host)) {
                     inst.needsUpload = false;
@@ -156,19 +197,6 @@ public final class ConsoleHost {
                 }
             }
         }
-
-        long sv = connection.sharedConsolesVersion();
-        if (sv == lastReconciledSharedVer && dim.equals(lastDimension)) {
-            if (pendingSyncLayoutTarget > 0L && System.currentTimeMillis() >= pendingSyncLayoutUntil) {
-                pendingSyncLayoutTarget = 0L;
-                serverLayoutAdopted = true;
-            } else {
-                return;
-            }
-        }
-        lastReconciledSharedVer = sv;
-        lastDimension = dim;
-        reconcileShared(dim, sid);
     }
 
     public static void open() {
@@ -282,8 +310,9 @@ public final class ConsoleHost {
         lastDimension = "";
         lastSessionId = "";
         initialSyncDone = false;
+        initialAdoptPending = false;
         serverLayoutAdopted = false;
-        pendingSyncLayoutTarget = 0L;
+        pendingSyncLayout = false;
         pendingSyncLayoutUntil = 0L;
         SERVER_SLOTS.clear();
         if (connection != null) {
@@ -661,12 +690,21 @@ public final class ConsoleHost {
                 connection = null;
             }
         } else {
+            boolean reused = connection != null;
             ensureConnection();
+            if (reused && connection != null && "connected".equals(connection.status())) {
+                connection.sendSystem("console.join", "{}");
+            }
             initialSyncDone = false;
+            initialAdoptPending = false;
             serverLayoutAdopted = false;
-            pendingSyncLayoutTarget = 0L;
+            pendingSyncLayout = false;
             pendingSyncLayoutUntil = 0L;
             lastReconciledSharedVer = -1;
+            SERVER_SLOTS.clear();
+            for (var inst : INSTANCES) {
+                inst.lastAppliedRevision = 0L;
+            }
         }
         bumpLayout();
     }
@@ -686,44 +724,62 @@ public final class ConsoleHost {
         bumpLayout();
     }
 
-    private static void performInitialTimestampSync(String dim) {
-        if (!STORE.sharedEnabled || connection == null || !connection.serverSupportsShared()) return;
-        var localLayout = STORE.server(activeEndpoint());
-        long localSavedAt = STORE.rememberPosition ? localLayout.savedAt : 0L;
-        long serverSavedAt = connection.sharedSavedAt();
-
-        if (STORE.rememberPosition && localSavedAt > serverSavedAt && !localLayout.slots.isEmpty()) {
-            var payload = new JsonObject();
-            payload.addProperty("savedAt", localLayout.savedAt);
-            payload.addProperty("savedBy", (localLayout.savedBy == null || localLayout.savedBy.isBlank())
-                    ? localPlayerName() : localLayout.savedBy);
-            var arr = new JsonArray();
-            for (var pose : localLayout.slots.values()) {
-                arr.add(pose.toJson());
-            }
-            payload.add("consoles", arr);
-            if (connection.sendSystem("console.syncLayout", payload.toString())) {
-                pendingSyncLayoutTarget = localLayout.savedAt;
-                pendingSyncLayoutUntil = System.currentTimeMillis() + 5000L;
-                LOGGER.info("Pushed newer local console layout (localSavedAt={} > serverSavedAt={}, slots={})",
-                        localSavedAt, serverSavedAt, localLayout.slots.size());
-            }
-            for (var pose : localLayout.slots.values()) {
-                if (dim.equals(pose.dimension) && findById(pose.slot) == null) {
-                    spawnInternal("world", pose.slot, pose.toJson());
-                }
-            }
+    private static void performInitialSync(String dim, String sid) {
+        if (connection == null || !connection.serverSupportsShared()) return;
+        if (!STORE.sharedEnabled) {
+            connection.sendSystem("console.clear", "{}");
             return;
         }
-        serverLayoutAdopted = true;
-        if (!STORE.rememberPosition || serverSavedAt == 0L) {
+        var localLayout = STORE.server(activeEndpoint());
+        long serverSavedAt = connection.sharedSavedAt();
+        boolean localHasConsoles = !localLayout.slots.isEmpty();
+        boolean serverHasAnyConsoles = connection.sharedCount() > 0;
+        boolean serverInitialized = serverHasAnyConsoles || serverSavedAt > 0L;
+        boolean hasEarlierSession = connection.serverSupportsSessionOrder()
+                && !connection.sharedLeaderSession().isEmpty()
+                && !sid.equals(connection.sharedLeaderSession());
+
+        if (!hasEarlierSession && !serverInitialized) {
+            if (STORE.rememberPosition && localHasConsoles) {
+                long pushSavedAt = Math.max(System.currentTimeMillis(), localLayout.savedAt);
+                var payload = new JsonObject();
+                payload.addProperty("savedAt", pushSavedAt);
+                payload.addProperty("savedBy", (localLayout.savedBy == null || localLayout.savedBy.isBlank())
+                        ? localPlayerName() : localLayout.savedBy);
+                var arr = new JsonArray();
+                for (var pose : localLayout.slots.values()) {
+                    arr.add(pose.toJson());
+                }
+                payload.add("consoles", arr);
+                if (connection.sendSystem("console.syncLayout", payload.toString())) {
+                    pendingSyncLayout = true;
+                    pendingSyncLayoutUntil = System.currentTimeMillis() + 5000L;
+                    LOGGER.info("Pushed initial console layout as first session (localSlots={})", localLayout.slots.size());
+                    for (var pose : localLayout.slots.values()) {
+                        if (dim.equals(pose.dimension) && findById(pose.slot) == null) {
+                            spawnInternal("world", pose.slot, pose.toJson());
+                        }
+                    }
+                    return;
+                }
+            }
+            serverLayoutAdopted = true;
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.visible && "world".equals(inst.host)) {
                     inst.needsUpload = false;
                     inst.eval("if(this.monoConsole)monoConsole.republish()", "MonoKit-republish");
                 }
             }
+            return;
         }
+
+        serverLayoutAdopted = true;
+        initialAdoptPending = true;
+        for (var inst : INSTANCES) {
+            inst.needsUpload = false;
+        }
+        LOGGER.info("Adopting shared console layout from earlier session/server (leader={}, serverConsoles={}, serverSavedAt={})",
+                connection.sharedLeaderSession(), connection.sharedCount(), serverSavedAt);
     }
 
     private static void reconcileShared(String currentDim, String mySession) {
@@ -732,15 +788,24 @@ public final class ConsoleHost {
             return;
         }
         long serverSavedAt = connection.sharedSavedAt();
-        if (pendingSyncLayoutTarget > 0L) {
-            if (serverSavedAt >= pendingSyncLayoutTarget) {
-                pendingSyncLayoutTarget = 0L;
+        boolean hasEarlier = connection.serverSupportsSessionOrder()
+                && !mySession.isEmpty()
+                && !connection.sharedLeaderSession().isEmpty()
+                && !mySession.equals(connection.sharedLeaderSession());
+        if (pendingSyncLayout) {
+            if (hasEarlier) {
+                pendingSyncLayout = false;
+                serverLayoutAdopted = true;
+                initialAdoptPending = true;
+            } else if (serverSavedAt > 0L) {
+                pendingSyncLayout = false;
                 serverLayoutAdopted = true;
             } else if (System.currentTimeMillis() < pendingSyncLayoutUntil) {
                 return;
             } else {
-                pendingSyncLayoutTarget = 0L;
+                pendingSyncLayout = false;
                 serverLayoutAdopted = true;
+                initialAdoptPending = true;
             }
         }
 
@@ -755,13 +820,11 @@ public final class ConsoleHost {
 
         String serverSavedBy = connection.sharedSavedBy();
         var localLayout = STORE.server(activeEndpoint());
-        long prevLocalSavedAt = localLayout.savedAt;
-        boolean adoptAuthoritativeLayout = STORE.sharedEnabled && serverSavedAt > 0L
-                && (serverLayoutAdopted || serverSavedAt >= prevLocalSavedAt);
 
         Set<Integer> serverRememberedSlots = new HashSet<>();
         Set<String> activeTempRemotes = new HashSet<>();
-        Map<Integer, ConsoleLayoutStore.SlotPose> authoritativePoses = adoptAuthoritativeLayout ? new LinkedHashMap<>() : null;
+        Map<Integer, ConsoleLayoutStore.SlotPose> authoritativePoses = new LinkedHashMap<>();
+        long maxPoseSavedAt = 0L;
 
         for (JsonElement element : array) {
             if (!element.isJsonObject()) continue;
@@ -778,9 +841,10 @@ public final class ConsoleHost {
                 int slot = obj.has("slot") && obj.get("slot").isJsonPrimitive() ? obj.get("slot").getAsInt() : 1;
                 if (slot < 1 || slot > MAX_INSTANCES) continue;
                 serverRememberedSlots.add(slot);
-                if (authoritativePoses != null) {
-                    var parsedPose = ConsoleLayoutStore.SlotPose.fromJson(obj);
-                    if (parsedPose != null) authoritativePoses.put(slot, parsedPose);
+                var parsedPose = ConsoleLayoutStore.SlotPose.fromJson(obj);
+                if (parsedPose != null) {
+                    authoritativePoses.put(slot, parsedPose);
+                    if (parsedPose.savedAt > maxPoseSavedAt) maxPoseSavedAt = parsedPose.savedAt;
                 }
                 if (!STORE.sharedEnabled) continue;
 
@@ -800,7 +864,7 @@ public final class ConsoleHost {
                         existing.pendingWorldJson = "";
                         continue;
                     }
-                    boolean fromOther = mySession.isEmpty() || !updatedBy.equals(mySession);
+                    boolean fromOther = mySession.isEmpty() || !updatedBy.equals(mySession) || initialAdoptPending;
                     if (rev > existing.lastAppliedRevision) {
                         existing.lastAppliedRevision = rev;
                         existing.locked = obj.has("locked") && obj.get("locked").isJsonPrimitive() && obj.get("locked").getAsBoolean();
@@ -841,10 +905,18 @@ public final class ConsoleHost {
             }
         }
 
+        Set<Integer> prevServerSlots = new HashSet<>(SERVER_SLOTS);
+        boolean serverHasRemembered = !serverRememberedSlots.isEmpty();
+        boolean serverClearedLive = !serverHasRemembered && !prevServerSlots.isEmpty();
+        boolean adoptAuthoritativeLayout = STORE.sharedEnabled && serverLayoutAdopted
+                && (initialAdoptPending || serverHasRemembered || serverClearedLive || serverSavedAt > 0L);
+
         SERVER_SLOTS.clear();
         SERVER_SLOTS.addAll(serverRememberedSlots);
 
         if (adoptAuthoritativeLayout && STORE.rememberPosition) {
+            long adoptedSavedAt = serverSavedAt > 0L ? serverSavedAt : maxPoseSavedAt;
+            boolean slotsChanged = !localLayout.slots.keySet().equals(authoritativePoses.keySet());
             localLayout.slots.clear();
             localLayout.slots.putAll(authoritativePoses);
             for (var pose : authoritativePoses.values()) {
@@ -854,21 +926,32 @@ public final class ConsoleHost {
                     localLayout.slotStages.remove(pose.slot);
                 }
             }
-            localLayout.savedAt = serverSavedAt;
+            localLayout.savedAt = adoptedSavedAt;
             localLayout.savedBy = serverSavedBy;
-            STORE.markDirty();
+            if (initialAdoptPending || slotsChanged) STORE.saveNow();
+            else STORE.markDirty();
         }
         bumpLayout();
 
-        if (STORE.sharedEnabled && STORE.rememberPosition && serverSavedAt > 0L && serverLayoutAdopted) {
-            long now = System.currentTimeMillis();
-            for (var inst : new ArrayList<>(INSTANCES)) {
-                if ("world".equals(inst.host) && inst.visible
-                        && inst.savedAt > 0L
-                        && !serverRememberedSlots.contains(inst.id)
-                        && serverSavedAt > inst.savedAt
-                        && now - inst.createdAt > 2500L) {
-                    closeInstanceInternal(inst.id, false);
+        boolean forceInitialPrune = initialAdoptPending;
+        initialAdoptPending = false;
+
+        if (STORE.sharedEnabled && serverLayoutAdopted) {
+            if (forceInitialPrune) {
+                for (var inst : new ArrayList<>(INSTANCES)) {
+                    if ("world".equals(inst.host) && !serverRememberedSlots.contains(inst.id)) {
+                        closeInstanceInternal(inst.id, false);
+                    }
+                }
+            } else if (STORE.rememberPosition && (serverHasRemembered || serverClearedLive)) {
+                long now = System.currentTimeMillis();
+                for (var inst : new ArrayList<>(INSTANCES)) {
+                    if ("world".equals(inst.host) && inst.visible
+                            && !serverRememberedSlots.contains(inst.id)
+                            && !inst.needsUpload
+                            && (prevServerSlots.contains(inst.id) || now - inst.createdAt > 2500L)) {
+                        closeInstanceInternal(inst.id, false);
+                    }
                 }
             }
         }
@@ -1087,6 +1170,7 @@ public final class ConsoleHost {
 
     private interface StateHolder {
         String pullPendingState();
+        String pullPendingWorldState();
     }
 
     private static final class ConsoleInstance implements StateHolder {
@@ -1120,6 +1204,13 @@ public final class ConsoleHost {
             pendingStateJson = "";
             return v;
         }
+
+        @Override
+        public String pullPendingWorldState() {
+            String v = pendingWorldJson;
+            pendingWorldJson = "";
+            return v;
+        }
     }
 
     private static final class RemoteInstance implements StateHolder {
@@ -1148,6 +1239,11 @@ public final class ConsoleHost {
             String v = pendingStateJson;
             pendingStateJson = "";
             return v;
+        }
+
+        @Override
+        public String pullPendingWorldState() {
+            return "";
         }
     }
 
@@ -1208,6 +1304,7 @@ public final class ConsoleHost {
         public boolean recordView(String json) { return ConsoleHost.recordView(slot, remote, json); }
         public void unpublishTemporary(String sharedId) { ConsoleHost.unpublishTemporary(sharedId); }
         public String pullRemoteState() { return stateHolder.pullPendingState(); }
+        public String pullPendingWorldState() { return stateHolder.pullPendingWorldState(); }
         public int count() { return ConsoleHost.count(); }
         public int maxInstances() { return MAX_INSTANCES; }
         public int layoutVersion() { return ConsoleHost.layoutVersion(); }

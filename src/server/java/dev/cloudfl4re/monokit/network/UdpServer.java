@@ -39,8 +39,18 @@ public final class UdpServer implements AutoCloseable {
         return session;
     }
 
+    public UdpSession createExternal(String name) {
+        UdpSession session = new UdpSession(UUID.randomUUID(), name);
+        sessions.put(session.id, session);
+        return session;
+    }
+
     public void remove(UUID player) {
         sessions.values().removeIf(session -> session.playerId.equals(player));
+    }
+
+    public void removeSession(UUID sessionId) {
+        if (sessionId != null) sessions.remove(sessionId);
     }
 
     public Collection<UdpSession> sessions() { return List.copyOf(sessions.values()); }

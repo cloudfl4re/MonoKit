@@ -53,6 +53,9 @@ public final class FixtureItemRegistry {
         registerBlock(FixtureKind.TRUSS_3, () -> new FixtureBlock.Truss(FixtureKind.TRUSS_3, blockProps(true)));
         registerBlock(FixtureKind.TRUSS, () -> new FixtureBlock.Truss(FixtureKind.TRUSS, blockProps(true)));
         registerBlock(FixtureKind.TRUSS_CORNER, () -> new FixtureBlock.TrussCorner(blockProps(true)));
+        registerBlock(FixtureKind.SHORT_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SHORT_SPEAKER, blockProps(true)));
+        registerBlock(FixtureKind.LONG_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.LONG_SPEAKER, blockProps(true)));
+        registerBlock(FixtureKind.STACK_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.STACK_SPEAKER, blockProps(true)));
 
         WRENCH = ITEMS.registerSimpleItem("wrench", new Item.Properties().stacksTo(1));
         STAGE_BINDER = ITEMS.registerSimpleItem("stage_binder", new Item.Properties().stacksTo(1));
@@ -74,7 +77,8 @@ public final class FixtureItemRegistry {
                     for (var kind : List.of(
                             FixtureKind.PROFILE, FixtureKind.FOLLOW, FixtureKind.LASER, FixtureKind.Q7,
                             FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
-                            FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER)) {
+                            FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
+                            FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER)) {
                         output.accept(ITEM_MAP.get(kind).get());
                     }
                     output.accept(WRENCH.get());
@@ -133,7 +137,8 @@ public final class FixtureItemRegistry {
             for (var kind : List.of(
                     FixtureKind.PROFILE, FixtureKind.FOLLOW, FixtureKind.LASER, FixtureKind.Q7,
                     FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
-                    FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER)) {
+                    FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
+                    FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER)) {
                 event.accept(ITEM_MAP.get(kind).get());
             }
             event.accept(WRENCH.get());

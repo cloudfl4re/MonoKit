@@ -20,7 +20,8 @@ import org.lwjgl.opengl.GL11;
 
 public final class IrisFixturePass {
     private static final boolean INSTALLED = ModList.get() != null && ModList.get().isLoaded("iris");
-    private static final EnumMap<FixtureKind, List<Lens>> lenses = new EnumMap<>(FixtureKind.class);
+    private static final EnumMap<FixtureKind, LensPool> lenses = new EnumMap<>(FixtureKind.class);
+    private static final PoseStack LENS_POSE = new PoseStack();
 
     private IrisFixturePass() {}
 
@@ -35,16 +36,21 @@ public final class IrisFixturePass {
                                 PoseStack pose, int overlay) {
         if (!active()) return false;
         if (state != null && state.brightness() > 0 && !IrisApi.getInstance().isRenderingShadowPass()) {
-            var mat = new Matrix4f(pose.last().pose());
-            lenses.computeIfAbsent(kind, ignored -> new ArrayList<>()).add(new Lens(mount, state, mat, overlay));
+            var pool = lenses.computeIfAbsent(kind, ignored -> new LensPool());
+            var lens = pool.obtain();
+            lens.set(mount, state, pose.last().pose(), overlay);
             if (kind == FixtureKind.Q7 || kind == FixtureKind.LINE) {
-                PanelHaloRenderer.enqueue(kind, state, mat);
+                PanelHaloRenderer.enqueue(kind, state, lens.transform);
             }
         }
         return true;
     }
 
-    public static void clear() { lenses.values().forEach(List::clear); }
+    public static void clear() {
+        for (var pool : lenses.values()) {
+            pool.clear();
+        }
+    }
 
     public static void render(RenderLevelStageEvent event) {
         if (IrisApi.getInstance().isRenderingShadowPass()) return;
@@ -87,28 +93,65 @@ public final class IrisFixturePass {
     }
 
     private static void drawLenses() {
-        var pose = new PoseStack();
         for (var entry : lenses.entrySet()) {
-            if (entry.getValue().isEmpty()) continue;
+            var pool = entry.getValue();
+            if (pool.count == 0) continue;
             var kind = entry.getKey();
             float normalBias = panelIrisNormalBias(kind);
             var compiled = normalBias > 0f ? PixelModels.compiled(kind) : null;
             var panelBounds = compiled != null ? compiled.panelBounds() : null;
             var type = PixelModelRenderer.glowType(kind);
             var vertices = Tesselator.getInstance().begin(type.mode(), type.format());
-            for (var lens : entry.getValue()) {
-                pose.pushPose();
-                pose.mulPose(lens.transform);
+            int count = pool.count;
+            var items = pool.items;
+            for (int i = 0; i < count; i++) {
+                var lens = items.get(i);
+                LENS_POSE.pushPose();
+                LENS_POSE.mulPose(lens.transform);
                 if (panelBounds != null) {
-                    pose.translate(panelBounds.nx() * normalBias, panelBounds.ny() * normalBias, panelBounds.nz() * normalBias);
+                    LENS_POSE.translate(panelBounds.nx() * normalBias, panelBounds.ny() * normalBias, panelBounds.nz() * normalBias);
                 }
-                PixelModelRenderer.glow(kind, lens.mount, lens.state, pose, vertices, lens.overlay);
-                pose.popPose();
+                PixelModelRenderer.glow(kind, lens.mount, lens.state, LENS_POSE, vertices, lens.overlay);
+                LENS_POSE.popPose();
             }
             var mesh = vertices.build();
             if (mesh != null) type.draw(mesh);
         }
     }
 
-    private record Lens(FixturePlacement.Mount mount, EffectEvaluator.Output state, Matrix4f transform, int overlay) {}
+    private static final class LensPool {
+        final ArrayList<Lens> items = new ArrayList<>();
+        int count;
+
+        Lens obtain() {
+            if (count < items.size()) {
+                return items.get(count++);
+            }
+            Lens lens = new Lens();
+            items.add(lens);
+            count++;
+            return lens;
+        }
+
+        void clear() {
+            for (int i = 0; i < count; i++) {
+                items.get(i).state = null;
+            }
+            count = 0;
+        }
+    }
+
+    private static final class Lens {
+        FixturePlacement.Mount mount;
+        EffectEvaluator.Output state;
+        final Matrix4f transform = new Matrix4f();
+        int overlay;
+
+        void set(FixturePlacement.Mount mount, EffectEvaluator.Output state, Matrix4f mat, int overlay) {
+            this.mount = mount;
+            this.state = state;
+            this.transform.set(mat);
+            this.overlay = overlay;
+        }
+    }
 }

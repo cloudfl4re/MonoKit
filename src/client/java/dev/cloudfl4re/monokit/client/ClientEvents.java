@@ -37,7 +37,7 @@ public final class ClientEvents {
             }
         }
     }
-    @SubscribeEvent public static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event){FixtureAnimation.beginFrame();IrisFixturePass.clear();StaticFixturePass.clear();PanelHaloRenderer.clear();PlayerLightRenderer.beginFrame();}
+    @SubscribeEvent public static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event){BeamOcclusion.invalidateChunkCache();FixtureAnimation.beginFrame();IrisFixturePass.clear();StaticFixturePass.clear();PanelHaloRenderer.clear();PlayerLightRenderer.beginFrame();}
     @SubscribeEvent public static void tick(ClientTickEvent.Post event){
         ClientBridge.tick();
         var connection=ClientConnection.current();var player=Minecraft.getInstance().player;

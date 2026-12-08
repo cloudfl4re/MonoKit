@@ -33,13 +33,23 @@ public final class FixtureItemRenderer extends BlockEntityWithoutLevelRenderer {
                 case TRUSS_2 -> .45f;
                 case TRUSS_3 -> .32f;
                 case TRUSS_CORNER -> .75f;
+                case SHORT_SPEAKER -> .36f;
+                case LONG_SPEAKER -> .21f;
+                case STACK_SPEAKER -> .40f;
                 default -> .24f;
             };
             float shiftX = kind.isStraightTruss() && kind != FixtureKind.TRUSS_VERTICAL
                     ? -(kind.trussLength() - 1) * 0.5f : 0f;
-            float shiftY = kind == FixtureKind.TRUSS_VERTICAL ? -2f : -0.5f;
+            float shiftY = switch (kind) {
+                case TRUSS_VERTICAL -> -2f;
+                case SHORT_SPEAKER -> -1.38f;
+                case LONG_SPEAKER -> -2.41f;
+                case STACK_SPEAKER -> -1.19f;
+                default -> -0.5f;
+            };
+            float shiftZ = kind.isHangingSpeaker() ? -0.30f : 0f;
             pose.scale(scale, scale, scale);
-            pose.translate(shiftX, shiftY, 0);
+            pose.translate(shiftX, shiftY, shiftZ);
         } else {
             pose.translate(.5, 0, .5);
             if (inWorld && kind.supportsVertical() && FixtureItemData.vertical(stack)) {

@@ -1,5 +1,6 @@
 package dev.cloudfl4re.monokit.console;
 
+import dev.cloudfl4re.monokit.console.region.MkcSelectionState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -21,5 +22,6 @@ public final class ConsoleEvents {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ConsoleHost.close();
+        MkcSelectionState.clear();
     }
 }
