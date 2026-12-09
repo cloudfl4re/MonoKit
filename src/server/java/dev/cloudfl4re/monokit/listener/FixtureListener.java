@@ -49,7 +49,7 @@ public final class FixtureListener implements Listener {
         var kind = runtime.items().blockKind(block.getType());
         if (kind == null) return;
         var player = event.getPlayer();
-        if (!canBuild(player)) {
+        if (!kind.isRoomSpeaker() && !canBuild(player)) {
             event.setCancelled(true);
             return;
         }
@@ -73,7 +73,9 @@ public final class FixtureListener implements Listener {
         var record = runtime.world().at(block);
         if (blockKind == null && record == null) return;
         var player = event.getPlayer();
-        if (!canBuild(player)) {
+        FixtureKind effectiveKind = record != null ? record.type() : blockKind;
+        boolean roomSpeaker = effectiveKind != null && effectiveKind.isRoomSpeaker();
+        if (!roomSpeaker && !canBuild(player)) {
             event.setCancelled(true);
             return;
         }
@@ -86,16 +88,44 @@ public final class FixtureListener implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void interact(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND || event.getClickedBlock() == null || event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        if (event.getHand() != EquipmentSlot.HAND) return;
+        var action = event.getAction();
+        if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR) return;
         var player = event.getPlayer();
         var item = event.getItem();
+
+        if (runtime.items().isHandheldMic(item)) {
+            var offhand = player.getInventory().getItemInOffHand();
+            if (runtime.items().isStageBinder(offhand)) {
+                event.setCancelled(true);
+                handleHandheldBinder(player, item, offhand);
+                return;
+            }
+            if (action == Action.RIGHT_CLICK_AIR || !isInteractiveMonoBlock(event.getClickedBlock())) {
+                event.setCancelled(true);
+                var result = runtime.microphones().interactHandheld(player, item, player.isSneaking());
+                runtime.message(player, result.messageKey(), result.micName(), result.stageName());
+                return;
+            }
+        }
+
+        if (runtime.items().isStageBinder(item) && runtime.items().isHandheldMic(player.getInventory().getItemInOffHand())
+                && (action == Action.RIGHT_CLICK_AIR || !isInteractiveMonoBlock(event.getClickedBlock()))) {
+            event.setCancelled(true);
+            handleHandheldBinder(player, player.getInventory().getItemInOffHand(), item);
+            return;
+        }
+
+        if (event.isCancelled() || event.getClickedBlock() == null || action != Action.RIGHT_CLICK_BLOCK) return;
+
         if (runtime.items().isWrench(item)) {
             var block = event.getClickedBlock();
             var record = runtime.world().at(block);
             if (record == null && runtime.items().blockKind(block.getType()) != null) {
-                if (!canBuild(player)) { event.setCancelled(true); return; }
+                var bk = runtime.items().blockKind(block.getType());
+                if (!bk.isRoomSpeaker() && !canBuild(player)) { event.setCancelled(true); return; }
                 try {
                     record = runtime.world().adoptBlock(block, runtime.settings().fixtureLimit());
                 } catch (IllegalArgumentException error) {
@@ -106,7 +136,7 @@ public final class FixtureListener implements Listener {
             }
             if (record == null) return;
             event.setCancelled(true);
-            if (!canBuild(player)) return;
+            if (!record.type().isRoomSpeaker() && !canBuild(player)) return;
             if (record.type().isSpeaker()) {
                 if (player.isSneaking()) {
                     var next = runtime.fixtures().toggleSpeakerEnabled(record.id);
@@ -116,6 +146,19 @@ public final class FixtureListener implements Listener {
                     var next = runtime.fixtures().cycleSpeakerChannel(record.id);
                     runtime.changed();
                     runtime.message(player, "speaker_channel_" + next.channel().serialized(), record.name);
+                }
+                return;
+            }
+            if (record.type().isMicStand()) {
+                var cur = record.micState();
+                if (player.isSneaking()) {
+                    var next = runtime.fixtures().setMicStand(record.id, cur.withLocked(!cur.locked(), cur.revision()));
+                    runtime.changed();
+                    runtime.message(player, next.locked() ? "mic_stand_locked" : "mic_stand_unlocked", record.name);
+                } else {
+                    var next = runtime.fixtures().setMicStand(record.id, cur.withEnabled(!cur.enabled(), cur.revision()));
+                    runtime.changed();
+                    runtime.message(player, next.enabled() ? "mic_stand_enabled" : "mic_stand_muted", record.name);
                 }
                 return;
             }
@@ -183,6 +226,80 @@ public final class FixtureListener implements Listener {
             if (kind == null) return;
             event.setCancelled(true);
             placeLegacyPaper(player, item, kind, event.getClickedBlock(), event.getBlockFace());
+            return;
+        }
+
+        var clickedBlock = event.getClickedBlock();
+        var clickedKind = runtime.items().blockKind(clickedBlock.getType());
+        var clickedRecord = runtime.world().at(clickedBlock);
+        if (clickedRecord == null && clickedKind != null && (clickedKind.isRoomSpeaker() || clickedKind.isMicStand())) {
+            try {
+                clickedRecord = runtime.world().adoptBlock(clickedBlock, runtime.settings().fixtureLimit());
+            } catch (IllegalArgumentException ignored) {
+                return;
+            }
+        }
+        if (clickedRecord != null && clickedRecord.type().isMicStand()) {
+            event.setCancelled(true);
+            var res = runtime.microphones().interactStand(player, clickedRecord, player.isSneaking());
+            runtime.message(player, res.messageKey(), res.arg());
+            return;
+        }
+        if (clickedRecord != null && clickedRecord.type().isRoomSpeaker()
+                && (item == null || item.getType().isAir() || !item.getType().isBlock())) {
+            event.setCancelled(true);
+            if (player.isSneaking()) {
+                var next = runtime.fixtures().cycleSpeakerChannel(clickedRecord.id);
+                runtime.changed();
+                runtime.message(player, "speaker_channel_" + next.channel().serialized(), clickedRecord.name);
+            } else {
+                var next = runtime.fixtures().toggleSpeakerEnabled(clickedRecord.id);
+                runtime.changed();
+                runtime.message(player, next.enabled() ? "speaker_enabled" : "speaker_muted", clickedRecord.name);
+            }
+        }
+    }
+
+    private boolean isInteractiveMonoBlock(Block block) {
+        if (block == null) return false;
+        var kind = runtime.items().blockKind(block.getType());
+        if (kind != null && (kind.isMicStand() || kind.isRoomSpeaker())) return true;
+        var rec = runtime.world().at(block);
+        return rec != null && (rec.type().isMicStand() || rec.type().isRoomSpeaker());
+    }
+
+    private void handleHandheldBinder(Player player, ItemStack micItem, ItemStack binderItem) {
+        if (!canBuild(player)) return;
+        var rec = runtime.microphones().ensureHandheldForItem(micItem, "");
+        if (player.isSneaking()) {
+            if (rec.stageId == null || rec.stageId.isEmpty()) {
+                runtime.message(player, "stage_unbind_empty", rec.name);
+                return;
+            }
+            Stage prev = runtime.stages().find(rec.stageId);
+            String prevName = prev != null ? prev.name() : rec.stageId;
+            runtime.microphones().bindHandheld(rec.id, "", micItem);
+            runtime.message(player, "stage_unbound_mic", rec.name, prevName);
+            return;
+        }
+        String targetStageId = runtime.items().stageBinderTargetId(binderItem);
+        Stage target = runtime.stages().find(targetStageId);
+        if (target == null) {
+            runtime.message(player, "stage_binder_invalid");
+            return;
+        }
+        runtime.items().refreshStageBinderMeta(binderItem, target);
+        String prevId = rec.stageId == null ? "" : rec.stageId;
+        if (target.id().toString().equals(prevId)) {
+            runtime.message(player, "stage_already_bound", rec.name, target.name());
+            return;
+        }
+        runtime.microphones().bindHandheld(rec.id, target.id().toString(), micItem);
+        if (prevId.isEmpty()) {
+            runtime.message(player, "stage_bound", rec.name, target.name());
+        } else {
+            Stage prev = runtime.stages().find(prevId);
+            runtime.message(player, "stage_transferred", rec.name, prev != null ? prev.name() : prevId, target.name());
         }
     }
 
@@ -273,7 +390,9 @@ public final class FixtureListener implements Listener {
                 Stage prevStage = runtime.stages().find(prevId);
                 String prevName = prevStage != null ? prevStage.name() : prevId;
                 runtime.changed();
-                runtime.message(player, record.type().isSpeaker() ? "stage_unbound_speaker" : "stage_unbound", record.name, prevName);
+                String unbindKey = record.type().isSpeaker() ? "stage_unbound_speaker"
+                        : (record.type().isMicStand() ? "stage_unbound_mic" : "stage_unbound");
+                runtime.message(player, unbindKey, record.name, prevName);
             }
             return;
         }

@@ -144,6 +144,21 @@ public final class FixtureWorld implements AutoCloseable {
                 props = parseBlockProperties(block);
                 if (!"0".equals(props.getOrDefault("part", "0"))) return null;
             }
+        } else if (kind.isMicStand()) {
+            int part = 0;
+            try {
+                part = Integer.parseInt(props.getOrDefault("part", "0"));
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+            if (part > 0) {
+                block = block.getRelative(0, -part, 0);
+                var originExisting = at(block);
+                if (originExisting != null) return originExisting;
+                if (items.blockKind(block.getType()) != kind) return null;
+                props = parseBlockProperties(block);
+                if (!"0".equals(props.getOrDefault("part", "0"))) return null;
+            }
         } else if (kind.isStraightTruss()) {
             if (!"0".equals(props.getOrDefault("part", "0"))) return null;
         }
@@ -312,11 +327,13 @@ public final class FixtureWorld implements AutoCloseable {
                 String trussId = kind == FixtureKind.TRUSS_VERTICAL ? "truss" : id;
                 yield "monokit:" + trussId + "[facing=" + dir + ",part=" + Math.clamp(part, 0, Math.max(0, kind.trussLength() - 1)) + "]";
             }
-            case SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER -> {
+            case SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER, SPEAKER -> {
                 String speakerMount = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(mount) ? "ceiling" : "floor";
                 yield "monokit:" + id + "[facing=" + dir + ",mount=" + speakerMount
                         + ",part=" + Math.clamp(part, 0, Math.max(0, kind.speakerHeight() - 1)) + "]";
             }
+            case MIC_STAND -> "monokit:mic_stand[facing=" + dir + ",part=" + Math.clamp(part, 0, 1) + "]";
+            case HANDHELD_MIC -> throw new IllegalArgumentException("invalid");
         };
     }
 

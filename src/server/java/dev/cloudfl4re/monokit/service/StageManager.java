@@ -12,6 +12,7 @@ public final class StageManager {
     private final FixtureManager fixtures;
     private final SceneManager scenes;
     private final SharedConsoleRegistry sharedConsoles;
+    private java.util.function.Consumer<String> onDeleteStage;
 
     public StageManager(ShowDocument document, FixtureManager fixtures, SceneManager scenes,
                         SharedConsoleRegistry sharedConsoles) {
@@ -19,6 +20,10 @@ public final class StageManager {
         this.fixtures = fixtures;
         this.scenes = scenes;
         this.sharedConsoles = sharedConsoles;
+    }
+
+    public void setOnDeleteStage(java.util.function.Consumer<String> listener) {
+        this.onDeleteStage = listener;
     }
 
     public List<Stage> all() {
@@ -89,6 +94,7 @@ public final class StageManager {
         String stageId = target.id().toString();
         document.stages.remove(idx);
         int unbound = fixtures.unbindStage(stageId);
+        if (onDeleteStage != null) onDeleteStage.accept(stageId);
         scenes.deleteByStage(stageId);
         sharedConsoles.clearStage(stageId);
         return new DeleteOutcome(target, unbound);

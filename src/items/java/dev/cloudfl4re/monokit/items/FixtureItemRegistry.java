@@ -38,6 +38,7 @@ public final class FixtureItemRegistry {
     private static final EnumMap<FixtureKind, DeferredItem<BlockItem>> ITEM_MAP = new EnumMap<>(FixtureKind.class);
     private static final DeferredItem<Item> WRENCH;
     private static final DeferredItem<Item> STAGE_BINDER;
+    private static final DeferredItem<Item> HANDHELD_MIC;
     private static final DeferredItem<Item> LOGO;
     private static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FixtureBlockEntity>> FIXTURE_BE;
     private static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN_TAB;
@@ -56,9 +57,12 @@ public final class FixtureItemRegistry {
         registerBlock(FixtureKind.SHORT_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SHORT_SPEAKER, blockProps(true)));
         registerBlock(FixtureKind.LONG_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.LONG_SPEAKER, blockProps(true)));
         registerBlock(FixtureKind.STACK_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.STACK_SPEAKER, blockProps(true)));
+        registerBlock(FixtureKind.SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SPEAKER, blockProps(false)));
+        registerBlock(FixtureKind.MIC_STAND, () -> new FixtureBlock.MicStand(blockProps(false)));
 
         WRENCH = ITEMS.registerSimpleItem("wrench", new Item.Properties().stacksTo(1));
         STAGE_BINDER = ITEMS.registerSimpleItem("stage_binder", new Item.Properties().stacksTo(1));
+        HANDHELD_MIC = ITEMS.registerSimpleItem("handheld_mic", new Item.Properties().stacksTo(1));
         LOGO = ITEMS.registerSimpleItem("logo", new Item.Properties());
 
         var trussTarget = ResourceLocation.fromNamespaceAndPath(MOD_ID, "truss");
@@ -78,9 +82,11 @@ public final class FixtureItemRegistry {
                             FixtureKind.PROFILE, FixtureKind.FOLLOW, FixtureKind.LASER, FixtureKind.Q7,
                             FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
                             FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
-                            FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER)) {
+                            FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER,
+                            FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
                         output.accept(ITEM_MAP.get(kind).get());
                     }
+                    output.accept(HANDHELD_MIC.get());
                     output.accept(WRENCH.get());
                 })
                 .build());
@@ -128,6 +134,10 @@ public final class FixtureItemRegistry {
         return STAGE_BINDER.get();
     }
 
+    public static Item handheldMic() {
+        return HANDHELD_MIC.get();
+    }
+
     public static BlockEntityType<FixtureBlockEntity> blockEntityType() {
         return FIXTURE_BE.get();
     }
@@ -138,9 +148,11 @@ public final class FixtureItemRegistry {
                     FixtureKind.PROFILE, FixtureKind.FOLLOW, FixtureKind.LASER, FixtureKind.Q7,
                     FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
                     FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
-                    FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER)) {
+                    FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER,
+                    FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
                 event.accept(ITEM_MAP.get(kind).get());
             }
+            event.accept(HANDHELD_MIC.get());
             event.accept(WRENCH.get());
         }
     }

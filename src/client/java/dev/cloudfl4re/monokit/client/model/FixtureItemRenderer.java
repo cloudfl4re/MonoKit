@@ -36,6 +36,9 @@ public final class FixtureItemRenderer extends BlockEntityWithoutLevelRenderer {
                 case SHORT_SPEAKER -> .36f;
                 case LONG_SPEAKER -> .21f;
                 case STACK_SPEAKER -> .40f;
+                case SPEAKER -> .85f;
+                case MIC_STAND -> .52f;
+                case HANDHELD_MIC -> .92f;
                 default -> .24f;
             };
             float shiftX = kind.isStraightTruss() && kind != FixtureKind.TRUSS_VERTICAL
@@ -45,6 +48,9 @@ public final class FixtureItemRenderer extends BlockEntityWithoutLevelRenderer {
                 case SHORT_SPEAKER -> -1.38f;
                 case LONG_SPEAKER -> -2.41f;
                 case STACK_SPEAKER -> -1.19f;
+                case SPEAKER -> -0.47f;
+                case MIC_STAND -> -0.88f;
+                case HANDHELD_MIC -> -0.48f;
                 default -> -0.5f;
             };
             float shiftZ = kind.isHangingSpeaker() ? -0.30f : 0f;

@@ -366,8 +366,48 @@ public class FixtureBlock extends HorizontalDirectionalBlock implements EntityBl
 
         @Override
         protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-            return FixturePlacement.speakerShape(kind(), state.getValue(FixturePlacement.MOUNT),
+            return FixturePlacement.speakerShape(kind(), state.getValue(FACING), state.getValue(FixturePlacement.MOUNT),
                     state.getValue(FixturePlacement.PART));
+        }
+
+        @Override
+        public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+            return state.getValue(FixturePlacement.PART) == 0 ? new FixtureBlockEntity(pos, state) : null;
+        }
+    }
+
+    public static final class MicStand extends FixtureBlock {
+        public MicStand(Properties properties) {
+            super(FixtureKind.MIC_STAND, properties);
+        }
+
+        @Override
+        protected BlockState defaultInitialState() {
+            return stateDefinition.any()
+                    .setValue(FACING, Direction.NORTH)
+                    .setValue(FixturePlacement.PART, 0);
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            builder.add(FACING, FixturePlacement.PART);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext context) {
+            return defaultBlockState()
+                    .setValue(FACING, context.getHorizontalDirection().getOpposite())
+                    .setValue(FixturePlacement.PART, 0);
+        }
+
+        @Override
+        public ItemStack getCloneItemStack(LevelReader level, BlockPos pos, BlockState state) {
+            return new ItemStack(FixtureItemRegistry.block(FixtureKind.MIC_STAND));
+        }
+
+        @Override
+        protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+            return FixturePlacement.micStandShape(state.getValue(FixturePlacement.PART));
         }
 
         @Override

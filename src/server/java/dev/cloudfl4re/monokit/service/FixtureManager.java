@@ -4,6 +4,7 @@ import dev.cloudfl4re.monokit.model.ControllerState;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
 import dev.cloudfl4re.monokit.model.LightingState;
+import dev.cloudfl4re.monokit.model.MicrophoneState;
 import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import java.util.ArrayList;
@@ -70,6 +71,14 @@ public final class FixtureManager {
             } else {
                 record.speaker = null;
             }
+            if (record.type().isMicStand()) {
+                record.setMic(record.microphone);
+                record.activeUserId = null;
+                record.activeUserName = "";
+                revision = Math.max(revision, record.micState().revision());
+            } else {
+                record.microphone = null;
+            }
             fixtures.put(record.id, record);
             revision = Math.max(revision, record.state.revision());
         }
@@ -86,6 +95,9 @@ public final class FixtureManager {
             if (record.type().isSpeaker()) {
                 record.setSpeaker(record.speakerState().revised(++revision));
             }
+            if (record.type().isMicStand()) {
+                record.setMic(record.micState().revised(++revision));
+            }
         }
         reassignSequences(false);
         pruneControllers();
@@ -96,9 +108,11 @@ public final class FixtureManager {
     public List<FixtureRecord> placements() { return document.fixtures; }
     public Collection<FixtureRecord> all() { return fixtures.values().stream().filter(this::emitsLight).toList(); }
     public Collection<FixtureRecord> allSpeakers() { return fixtures.values().stream().filter(this::isSpeaker).toList(); }
+    public Collection<FixtureRecord> allMicStands() { return fixtures.values().stream().filter(this::isMicStand).toList(); }
     public Collection<FixtureRecord> controllable() { return fixtures.values().stream().filter(this::isControllable).toList(); }
     public boolean emitsLight(FixtureRecord record) { return record.type().emitsLight(); }
     public boolean isSpeaker(FixtureRecord record) { return record.type().isSpeaker(); }
+    public boolean isMicStand(FixtureRecord record) { return record.type().isMicStand(); }
     public boolean isControllable(FixtureRecord record) { return record.type().isControllable(); }
 
     public ControllerState controller(String kind) {
@@ -188,6 +202,8 @@ public final class FixtureManager {
             record.setState(record.state.revised(++revision));
         } else if (isSpeaker(record)) {
             record.setSpeaker(record.speakerState().revised(++revision));
+        } else if (isMicStand(record)) {
+            record.setMic(record.micState().revised(++revision));
         }
         sync();
         return new BindOutcome(prev.isEmpty() ? BindStatus.BOUND : BindStatus.TRANSFERRED, prev);
@@ -208,6 +224,10 @@ public final class FixtureManager {
             recomputeFlow(true);
         } else if (isSpeaker(record)) {
             record.setSpeaker(record.speakerState().revised(++revision));
+        } else if (isMicStand(record)) {
+            record.activeUserId = null;
+            record.activeUserName = "";
+            record.setMic(record.micState().revised(++revision));
         }
         sync();
         return prev;
@@ -226,6 +246,10 @@ public final class FixtureManager {
                     record.setState(record.state.withEnabled(false, ++revision));
                 } else if (isSpeaker(record)) {
                     record.setSpeaker(record.speakerState().revised(++revision));
+                } else if (isMicStand(record)) {
+                    record.activeUserId = null;
+                    record.activeUserName = "";
+                    record.setMic(record.micState().revised(++revision));
                 }
                 count++;
             }
@@ -533,6 +557,38 @@ public final class FixtureManager {
         }
     }
 
+    public FixtureRecord findMicStand(UUID id) {
+        var record = fixtures.get(id);
+        return record != null && isMicStand(record) ? record : null;
+    }
+
+    public FixtureRecord requireMicStand(UUID id) {
+        var record = findMicStand(id);
+        if (record == null) throw new IllegalArgumentException("not_found");
+        return record;
+    }
+
+    public MicrophoneState setMicStand(UUID id, MicrophoneState next) {
+        var record = requireMicStand(id);
+        record.setMic(next.revised(++revision));
+        if (record.micState().locked() || !record.micState().enabled()) {
+            record.activeUserId = null;
+            record.activeUserName = "";
+        }
+        return record.micState();
+    }
+
+    public void touchMicStand(UUID id) {
+        var record = fixtures.get(id);
+        if (record != null && isMicStand(record)) {
+            record.setMic(record.micState().revised(++revision));
+        }
+    }
+
+    public long nextRevision() {
+        return ++revision;
+    }
+
     public boolean contains(UUID id) { var f = fixtures.get(id); return f != null && emitsLight(f); }
     public void set(UUID id, LightingState state) {
         var record = require(id);
@@ -563,6 +619,7 @@ public final class FixtureManager {
             record.group = trimmed;
             if (emitsLight(record)) recomputeFlow(true);
             else if (isSpeaker(record)) record.setSpeaker(record.speakerState().revised(++revision));
+            else if (isMicStand(record)) record.setMic(record.micState().revised(++revision));
         }
     }
 
@@ -577,6 +634,7 @@ public final class FixtureManager {
                 record.group = trimmed;
                 if (emitsLight(record)) lightChanged = true;
                 else if (isSpeaker(record)) record.setSpeaker(record.speakerState().revised(++revision));
+                else if (isMicStand(record)) record.setMic(record.micState().revised(++revision));
             }
         }
         if (lightChanged) recomputeFlow(true);

@@ -25,6 +25,12 @@ public final class GiveCommand {
                 player.getInventory().addItem(runtime.items().createWrench())
                         .values().forEach(rest -> player.getWorld().dropItemNaturally(player.getLocation(), rest));
             }
+        } else if ("handheld_mic".equals(targetKind)) {
+            for (int i = 0; i < amount; i++) {
+                var rec = runtime.microphones().createHandheld("", "");
+                player.getInventory().addItem(runtime.microphones().createHandheldItem(rec))
+                        .values().forEach(rest -> player.getWorld().dropItemNaturally(player.getLocation(), rest));
+            }
         } else {
             FixtureKind kind = FixtureKind.valueOf(targetKind.toUpperCase(Locale.ROOT));
             if (!kind.hasBlockItem()) throw new IllegalArgumentException("invalid");

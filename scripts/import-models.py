@@ -15,6 +15,9 @@ MODELS = {
     'short_speaker': ('Short_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
     'long_speaker': ('Long_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
     'stack_speaker': ('Stack_Speaker_Pixel', 1 / 32, [0, 0, 0], 0, 180),
+    'speaker': ('Speaker_Pixel', 1 / 32, [0, 0, 0], 0, 180),
+    'mic_stand': ('Mic_Stand_Pixel', 1 / 32, [0, 0, 0], 0, 180),
+    'handheld_mic': ('Handheld_Mic_Pixel', 1 / 32, [0, 0, 0], 0, 180),
 }
 FACES = {
     'north': ([1, 0, 2, 3], [0, 0, -1]),

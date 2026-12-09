@@ -13,6 +13,9 @@
 | `monokit:short_speaker` | `Short_Speaker_Pixel` | 1/35 | 0 |
 | `monokit:long_speaker` | `Long_Speaker_Pixel` | 1/35 | 0 |
 | `monokit:stack_speaker` | `Stack_Speaker_Pixel` | 1/32 | 0 |
+| `monokit:speaker` | `Speaker_Pixel` | 1/32 | 0 |
+| `monokit:mic_stand` | `Mic_Stand_Pixel` | 1/32 | 0 |
+| `monokit:handheld_mic` | `Handheld_Mic_Pixel` | 1/32 | 0 |
 
 ## 导出资源
 

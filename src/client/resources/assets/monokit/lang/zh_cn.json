@@ -19,6 +19,8 @@
   "block.monokit.short_speaker": "MonoKit 短阵音响",
   "block.monokit.long_speaker": "MonoKit 长阵音响",
   "block.monokit.stack_speaker": "MonoKit 落地线阵音响",
+  "block.monokit.speaker": "音响",
+  "block.monokit.mic_stand": "MonoKit 落地麦克风",
   "item.monokit.laser": "MonoKit 激光灯",
   "item.monokit.profile": "MonoKit 聚光灯",
   "item.monokit.follow": "MonoKit 跟随灯",
@@ -32,6 +34,9 @@
   "item.monokit.short_speaker": "MonoKit 短阵音响",
   "item.monokit.long_speaker": "MonoKit 长阵音响",
   "item.monokit.stack_speaker": "MonoKit 落地线阵音响",
+  "item.monokit.speaker": "音响",
+  "item.monokit.mic_stand": "MonoKit 落地麦克风",
+  "item.monokit.handheld_mic": "MonoKit 无线麦克风",
   "item.monokit.wrench": "MonoKit 灯光扳手",
   "item.monokit.stage_binder": "MonoKit 舞台绑定器",
   "item.monokit.logo": "MonoKit"

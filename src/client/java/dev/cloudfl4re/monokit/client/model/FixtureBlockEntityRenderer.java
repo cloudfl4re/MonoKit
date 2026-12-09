@@ -84,6 +84,9 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
                         : FixturePlacement.SHORT_SPEAKER_HEIGHT;
                 pose.translate(0.0, 1.0 - height, 0.0);
             }
+        } else if (kind.isMicStand()) {
+            pose.translate(0.5, 0.0, 0.5);
+            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
         } else {
             pose.translate(0.5, 0.0, 0.5);
             pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
@@ -169,7 +172,7 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
     public boolean shouldRenderOffScreen(FixtureBlockEntity entity) {
         var block = entity.getBlockState().getBlock();
         return block instanceof FixtureBlock fb
-                && ((fb.kind().isStraightTruss() && fb.kind().trussLength() > 1) || fb.kind().isSpeaker());
+                && ((fb.kind().isStraightTruss() && fb.kind().trussLength() > 1) || fb.kind().isSpeaker() || fb.kind().isMicStand());
     }
 
     @Override
@@ -181,6 +184,9 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
             }
             if (fb.kind().isSpeaker()) {
                 return new AABB(entity.getBlockPos()).inflate(1.5, fb.kind().speakerHeight(), 1.5);
+            }
+            if (fb.kind().isMicStand()) {
+                return new AABB(entity.getBlockPos()).inflate(1.0, fb.kind().micStandHeight(), 1.0);
             }
         }
         return new AABB(entity.getBlockPos()).inflate(0.5);

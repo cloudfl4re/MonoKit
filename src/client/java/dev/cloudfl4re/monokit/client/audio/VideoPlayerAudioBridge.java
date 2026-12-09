@@ -1,5 +1,6 @@
 package dev.cloudfl4re.monokit.client.audio;
 
+import java.util.List;
 import net.neoforged.fml.ModList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +58,29 @@ public final class VideoPlayerAudioBridge {
         try {
             VideoPlayerAudioBridgeImpl.shutdown();
         } catch (Throwable ignored) {
+        }
+    }
+
+    public static List<ClientSpeaker> speakersForStream(String streamKey) {
+        if (!installed) return List.of();
+        try {
+            return VideoPlayerAudioBridgeImpl.speakersForStream(streamKey);
+        } catch (Throwable ignored) {
+            return List.of();
+        }
+    }
+
+    public static String resolvedAutoTarget(ClientSpeaker speaker) {
+        if (speaker == null) return "";
+        if (!speaker.videoTarget().isEmpty()) return speaker.videoTarget();
+        if (!installed) {
+            install();
+        }
+        if (!installed) return "";
+        try {
+            return VideoPlayerAudioBridgeImpl.resolvedAutoTarget(speaker);
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 

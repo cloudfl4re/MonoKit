@@ -75,7 +75,8 @@ this.monoConsole = (function () {
         { id: "q7", label: "Q7 方灯" },
         { id: "line", label: "Line 条灯" },
         { id: "follow", label: "跟随灯" },
-        { id: "speaker", label: "音响" }
+        { id: "speaker", label: "音响" },
+        { id: "mic", label: "麦克风" }
     ];
     let DEFAULTS = {
         pan: 0, tilt: 0, angle: 8, length: 24, alpha: 204,
@@ -84,9 +85,10 @@ this.monoConsole = (function () {
         "effect.hsvSpeed": 3, "effect.phase": 0, "effect.saturation": 1,
         "effect.value": 1, "effect.strobeTicks": 4, "effect.breathePeriod": 3.0,
         "effect.flowSpeed": 4.0, "effect.flowWidth": 3.0, "effect.flowGap": 2.0,
-        "speaker.gainPct": 100, "speaker.maxDistance": 64
+        "speaker.gainPct": 100, "speaker.maxDistance": 64,
+        "mic.gainPct": 100
     };
-    let INT_KEYS = { beamCount: true, "effect.strobeTicks": true, alpha: true, "speaker.gainPct": true, "speaker.maxDistance": true };
+    let INT_KEYS = { beamCount: true, "effect.strobeTicks": true, alpha: true, "speaker.gainPct": true, "speaker.maxDistance": true, "mic.gainPct": true };
 
     let tabStates = {};
     KINDS.forEach(function (k) {
@@ -126,7 +128,7 @@ this.monoConsole = (function () {
     let lastPublishedPoseKey = "", lastPublishedViewKey = "", lastPublishedId = "", lastSharedPushAt = 0, lastPoseCheckAt = 0, wasDraggingWorld = false, applyingRemote = false;
     let rebuild = true, refreshing = false;
     let lastScreenW = -1, lastScreenH = -1, lastReveal = -1;
-    let pending = null, pendingSpeaker = null, pendingAt = 0, pendingDelay = null, pendingCtrlAt = 0;
+    let pending = null, pendingSpeaker = null, pendingMic = null, pendingAt = 0, pendingDelay = null, pendingCtrlAt = 0;
     let requests = {}, confirmation = null, confirmationAt = 0, noticeUntil = 0;
     let heldStrobe = null, nextRenderStatus = 0;
     let listScrollPane = null, listScrollKind = "", stageScrollPane = null;
@@ -254,10 +256,39 @@ this.monoConsole = (function () {
     function hasBoundStage() { return !!currentStage(); }
     function canEditStage() { return connected() && hasBoundStage(); }
     function hasBeam(kind) { return kind === "profile" || kind === "follow" || kind === "laser"; }
-    function isSpeakerKind(kind) { return kind === "short_speaker" || kind === "long_speaker" || kind === "stack_speaker"; }
+    function isSpeakerKind(kind) { return kind === "short_speaker" || kind === "long_speaker" || kind === "stack_speaker" || kind === "speaker"; }
+    function isMicKind(kind) { return kind === "mic_stand" || kind === "handheld_mic"; }
     function matchesTabKind(f, tabKind) {
         if (!f) return false;
-        return tabKind === "speaker" ? isSpeakerKind(f.kind) : f.kind === tabKind;
+        if (tabKind === "speaker") return isSpeakerKind(f.kind);
+        if (tabKind === "mic") return isMicKind(f.kind);
+        return f.kind === tabKind;
+    }
+    function micStateOf(f) {
+        let m = f && f.microphone ? f.microphone : null;
+        return {
+            enabled: m ? !!m.enabled : false,
+            locked: m ? !!m.locked : false,
+            earMonitor: m ? !!m.earMonitor : false,
+            gain: m && isFinite(Number(m.gain)) ? Number(m.gain) : 1.0,
+            activeUserId: m && m.activeUserId ? String(m.activeUserId) : "",
+            activeUserName: m && m.activeUserName ? String(m.activeUserName) : ""
+        };
+    }
+    function micModelLabel(kind) {
+        return kind === "handheld_mic" ? "无线麦克风" : "落地麦克风";
+    }
+    function micStatusColor(m) {
+        if (m.locked) return 0xef4444;
+        if (m.enabled && m.activeUserName) return 0x22c55e;
+        if (m.enabled) return 0xa1a1aa;
+        return 0x2c2c32;
+    }
+    function micStatusShort(m) {
+        if (m.locked) return "锁";
+        if (m.enabled && m.activeUserName) return "活";
+        if (m.enabled) return "待";
+        return "静";
     }
     function speakerStateOf(f) {
         let sp = f && f.speaker ? f.speaker : null;
@@ -272,11 +303,13 @@ this.monoConsole = (function () {
     function speakerDefaultRange(kind) {
         if (kind === "long_speaker") return 96;
         if (kind === "stack_speaker") return 72;
+        if (kind === "speaker") return 28;
         return 64;
     }
     function speakerModelLabel(kind) {
         if (kind === "long_speaker") return "长阵音响";
         if (kind === "stack_speaker") return "落地线阵音响";
+        if (kind === "speaker") return "音响";
         return "短阵音响";
     }
     function speakerChannelColor(ch) {
@@ -561,6 +594,11 @@ this.monoConsole = (function () {
             pendingSpeaker = null;
             send("speaker.patch", { stageId: value.stageId || "", ids: value.ids, patch: value.patch }, "");
         }
+        if (pendingMic) {
+            let value = pendingMic;
+            pendingMic = null;
+            send("mic.patch", { stageId: value.stageId || "", ids: value.ids, patch: value.patch }, "");
+        }
         flushCtrl();
     }
     function flushCtrl() {
@@ -572,7 +610,7 @@ this.monoConsole = (function () {
         pendingCtrlAt = 0;
     }
     function queueGroupDelay(kind, ticks) {
-        if (!canEditStage() || kind === "speaker") return;
+        if (!canEditStage() || kind === "speaker" || kind === "mic") return;
         pendingDelay = { stageId: state.stageId, kind: kind, ticks: Math.round(ticks) };
         if (!pendingCtrlAt) pendingCtrlAt = Date.now();
     }
@@ -614,6 +652,21 @@ this.monoConsole = (function () {
             let v = changes[key];
             if (typeof v === "number" && !isFinite(v)) return;
             pendingSpeaker.patch[key] = v;
+        });
+        if (!pendingAt) pendingAt = Date.now();
+        if (immediate) { flush(); pendingAt = 0; }
+    }
+
+    function patchMic(changes, immediate) {
+        if (refreshing || !canEdit()) return;
+        let ids = targetIds();
+        if (!ids.length) return;
+        if (pendingMic && (pendingMic.ids.join(",") !== ids.join(",") || pendingMic.stageId !== state.stageId)) flush();
+        if (!pendingMic) pendingMic = { stageId: state.stageId, ids: ids, patch: {} };
+        Object.keys(changes).forEach(function (key) {
+            let v = changes[key];
+            if (typeof v === "number" && !isFinite(v)) return;
+            pendingMic.patch[key] = v;
         });
         if (!pendingAt) pendingAt = Date.now();
         if (immediate) { flush(); pendingAt = 0; }
@@ -848,6 +901,9 @@ this.monoConsole = (function () {
         } else if (key === "speaker.maxDistance") {
             let sp = speakerStateOf(f);
             raw = Math.round(sp.maxDistance);
+        } else if (key === "mic.gainPct") {
+            let m = micStateOf(f);
+            raw = Math.round(m.gain * 100);
         } else if (key === "alpha") raw = isFinite(st.intensity) ? Math.round(st.intensity * 255) : DEFAULTS.alpha;
         else if (key.indexOf("effect.") === 0) raw = st.effect ? st.effect[key.substring(7)] : undefined;
         else raw = st[key];
@@ -901,19 +957,20 @@ this.monoConsole = (function () {
         refreshing = true;
         syncRhythmPanes(activeRhythmMode());
         if (delaySlider) {
-            delaySlider.setDisabled(!canEditStage() || state.kind === "speaker");
+            let nonLight = state.kind === "speaker" || state.kind === "mic";
+            delaySlider.setDisabled(!canEditStage() || nonLight);
             if (!delaySlider.isDragging() && !pendingDelay) {
-                let dVal = canEditStage() && state.kind !== "speaker" && isFinite(ctrl.groupDelay) ? ctrl.groupDelay : 0;
+                let dVal = canEditStage() && !nonLight && isFinite(ctrl.groupDelay) ? ctrl.groupDelay : 0;
                 delaySlider.setValue(dVal, false);
                 delayOut.setText(dVal + " tick");
             }
         }
         for (let i = 0; i < controls.length; i++) {
             let c = controls[i];
-            let isSpKey = c.key.indexOf("speaker.") === 0;
-            c.element.setDisabled(!canEdit() || (!st && !isSpKey) || !f);
-            if (!f || (!st && !isSpKey)) { c.label.setText("--"); continue; }
-            if (c.element.isDragging() || pending || pendingSpeaker) continue;
+            let isAudioKey = c.key.indexOf("speaker.") === 0 || c.key.indexOf("mic.") === 0;
+            c.element.setDisabled(!canEdit() || (!st && !isAudioKey) || !f);
+            if (!f || (!st && !isAudioKey)) { c.label.setText("--"); continue; }
+            if (c.element.isDragging() || pending || pendingSpeaker || pendingMic) continue;
             let v = Math.max(c.min, Math.min(c.max, readControlValue(st, c.key, f)));
             c.element.setValue(v, false);
             c.label.setText(c.format(v));
@@ -942,6 +999,23 @@ this.monoConsole = (function () {
                 }
                 continue;
             }
+            if (isMicKind(item.kind)) {
+                let m = micStateOf(item);
+                let col = micStatusColor(m);
+                let tag = micStatusShort(m);
+                let isActive = !m.locked && m.enabled;
+                if (sw.lastCol !== col) {
+                    sw.lastCol = col;
+                    sw.box.setBg(col);
+                }
+                if (sw.lastTag !== tag || sw.lastOn !== isActive) {
+                    sw.lastTag = tag;
+                    sw.lastOn = isActive;
+                    sw.stateLabel.setText(tag);
+                    sw.stateLabel.setColor(colorObj(m.locked ? C.offHex : (isActive ? C.ink : C.muted)));
+                }
+                continue;
+            }
             let col = item.state.enabled ? (item.state.color & 0xffffff) : 0x2c2c32;
             if (sw.lastCol !== col) {
                 sw.lastCol = col;
@@ -963,7 +1037,7 @@ this.monoConsole = (function () {
         let tabX = 24;
         KINDS.forEach(function (k) {
             let count = kindFixtures(k.id).length;
-            let w = 136;
+            let w = 132;
             button(body, k.label + "  " + count, tabX, 736, w, 32, function () { switchKind(k.id); }, {
                 bg: C.panel, activeBg: C.white, border: C.panel, activeBorder: C.whiteBorder,
                 textColor: C.secondary, activeText: C.darkInk, radius: 8, fontScale: 0.84, highlight: false,
@@ -999,11 +1073,11 @@ this.monoConsole = (function () {
             sceneNameField.setText("");
         }, { bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.84, primary: true, enabled: canEditStage });
         button(body, "重置本类", 308, 688, 88, 32, function () {
-            if (!canEditStage() || state.kind === "speaker") return;
+            if (!canEditStage() || state.kind === "speaker" || state.kind === "mic") return;
             releaseHoldStrobe();
             flush();
             send("controller.resetType", { stageId: state.stageId, kind: state.kind }, "已重置");
-        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 8, fontScale: 0.82, enabled: function () { return canEditStage() && state.kind !== "speaker"; } });
+        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 8, fontScale: 0.82, enabled: function () { return canEditStage() && state.kind !== "speaker" && state.kind !== "mic"; } });
 
         let perScenePage = 4;
         let scenePages = Math.max(1, Math.ceil(scenesList.length / perScenePage));
@@ -1056,7 +1130,8 @@ this.monoConsole = (function () {
             active: function () { return allSelected; },
             enabled: canEditStage
         });
-        text(body, list.length + (state.kind === "speaker" ? " 台" : " 盏"), 240, 636, 60, 24, 0.82, C.muted, Align.right);
+        let unitLabel = state.kind === "speaker" ? " 台" : (state.kind === "mic" ? " 支" : " 盏");
+        text(body, list.length + unitLabel, 240, 636, 60, 24, 0.82, C.muted, Align.right);
 
         let groupsMap = {};
         let groupNames = [];
@@ -1089,7 +1164,7 @@ this.monoConsole = (function () {
 
         if (!rows.length) {
             if (connected()) {
-                let emptyLabel = state.kind === "speaker" ? "暂无音响" : "暂无灯具";
+                let emptyLabel = state.kind === "speaker" ? "暂无音响" : (state.kind === "mic" ? "暂无麦克风" : "暂无灯具");
                 text(sb.inner, hasBoundStage() ? emptyLabel : "未绑定舞台", 12, sb.height - 44, 244, 24, 0.86, C.muted);
             }
         } else {
@@ -1133,8 +1208,11 @@ this.monoConsole = (function () {
                         active: function () { return checked; }
                     });
                     let isSp = isSpeakerKind(f.kind);
+                    let isMc = isMicKind(f.kind);
                     let sp = isSp ? speakerStateOf(f) : null;
-                    let initCol = isSp ? (sp.enabled ? speakerChannelColor(sp.channel) : 0x2c2c32) : (f.state.enabled ? (f.state.color & 0xffffff) : 0x2c2c32);
+                    let mc = isMc ? micStateOf(f) : null;
+                    let initCol = isSp ? (sp.enabled ? speakerChannelColor(sp.channel) : 0x2c2c32)
+                        : (isMc ? micStatusColor(mc) : (f.state.enabled ? (f.state.color & 0xffffff) : 0x2c2c32));
                     let swBox = D.box(initCol, C.hairline, 1, 4);
                     boxSurface(sb.inner, 32, curY + 12, 12, 12, swBox);
                     button(sb.inner, f.name, 50, curY + 4, 184, 28, function () {
@@ -1148,9 +1226,10 @@ this.monoConsole = (function () {
                         textColor: C.secondary, activeText: C.ink, radius: 6, fontScale: 0.82, align: Align.left, highlight: false,
                         active: function () { return focused; }
                     });
-                    let initOn = isSp ? sp.enabled : f.state.enabled;
-                    let initTag = isSp ? (sp.enabled ? speakerChannelShort(sp.channel) : "静") : (f.state.enabled ? "开" : "关");
-                    let stLab = text(sb.inner, initTag, 238, curY + 8, 28, 20, 0.76, initOn ? C.ink : C.muted, Align.right);
+                    let initOn = isSp ? sp.enabled : (isMc ? (!mc.locked && mc.enabled) : f.state.enabled);
+                    let initTag = isSp ? (sp.enabled ? speakerChannelShort(sp.channel) : "静")
+                        : (isMc ? micStatusShort(mc) : (f.state.enabled ? "开" : "关"));
+                    let stLab = text(sb.inner, initTag, 238, curY + 8, 28, 20, 0.76, (isMc && mc.locked) ? C.offHex : (initOn ? C.ink : C.muted), Align.right);
                     swatches.push({ id: f.id, box: swBox, stateLabel: stLab, lastCol: initCol, lastOn: initOn, lastTag: initTag });
                 }
             });
@@ -1192,6 +1271,14 @@ this.monoConsole = (function () {
                 button(body, "前往连接页绑定", 726, 302, 176, 38, function () { state.showConnection = true; rebuild = true; }, {
                     bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.88, primary: true
                 });
+            } else if (state.kind === "mic") {
+                text(body, "舞台麦克风控制", 360, 412, 908, 28, 1.0, C.ink, Align.center);
+                text(body, "选择左侧麦克风进行调音，或直接向当前舞台发放手持无线麦克风", 360, 376, 908, 24, 0.84, C.secondary, Align.center);
+                button(body, "给自己发放舞台无线麦", 714, 316, 200, 38, function () {
+                    send("mic.giveHandheld", { stageId: state.stageId, player: String(monoHost.playerName()) }, "");
+                }, {
+                    bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.86, primary: true, enabled: canEditStage
+                });
             } else if (stageFixtures().length === 0) {
                 text(body, "当前舞台暂无灯具", 360, 392, 908, 28, 1.0, C.ink, Align.center);
                 text(body, "在连接页点击舞台旁的「绑定工具」，手持工具右键世界中的灯具接入", 360, 356, 908, 24, 0.84, C.secondary, Align.center);
@@ -1210,6 +1297,10 @@ this.monoConsole = (function () {
 
         if (state.kind === "speaker") {
             buildSpeakerRightPanel(current, ids, batchMode);
+            return;
+        }
+        if (state.kind === "mic") {
+            buildMicRightPanel(current, ids, batchMode);
             return;
         }
 
@@ -1784,7 +1875,7 @@ this.monoConsole = (function () {
         makeSlider(body, "最大听距", "speaker.maxDistance", 8, 192, 2, lx + 16, acY + 62, cw - 32,
             function (v) { return Math.round(v) + " 格"; },
             function (v) { patchSpeaker({ maxDistance: Math.round(v) }, false); });
-        text(body, "默认听距：长阵 96 格 · 落地线阵 72 格 · 短阵 64 格（支持温和前向声锥）", lx + 16, acY + 14, cw - 32, 24, 0.76, C.muted);
+        text(body, "默认听距：长阵 96 格 · 落地线阵 72 格 · 短阵 64 格 · 音响 28 格", lx + 16, acY + 14, cw - 32, 24, 0.76, C.muted);
 
         let scH = 572, scY = cardTop - scH;
         boxSurface(body, rx, scY, cw, scH, D_CARD);
@@ -1846,6 +1937,136 @@ this.monoConsole = (function () {
             let raw = String(speakerTargetField.getText()).trim();
             patchSpeaker({ videoTarget: raw }, true);
         }, { bg: C.raised, activeBg: C.white, border: C.strongBorder, textColor: C.ink, radius: 6, fontScale: 0.82, enabled: canEdit });
+    }
+
+    function buildMicRightPanel(current, ids, batchMode) {
+        let m = micStateOf(current);
+        let isHandheld = current.kind === "handheld_mic";
+        if (batchMode) {
+            text(body, "已选 " + ids.length + " 支", 336, 636, 104, 24, 0.96, C.ink);
+            button(body, "开麦", 448, 632, 68, 32, function () { patchMic({ enabled: true }, true); }, {
+                bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.84, primary: true, enabled: canEdit
+            });
+            button(body, "静音", 522, 632, 68, 32, function () { patchMic({ enabled: false }, true); }, {
+                bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.ink, radius: 8, fontScale: 0.84, enabled: canEdit
+            });
+            button(body, "锁定", 604, 632, 68, 32, function () { patchMic({ locked: true }, true); }, {
+                bg: C.card, activeBg: C.off, border: C.hairline, textColor: C.secondary, radius: 8, fontScale: 0.84, enabled: canEdit
+            });
+            button(body, "解锁", 678, 632, 68, 32, function () { patchMic({ locked: false }, true); }, {
+                bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.ink, radius: 8, fontScale: 0.84, enabled: canEdit
+            });
+        } else {
+            singleNameField = field(body, current.name, "麦克风名称", 336, 632, 184, 32, 64);
+            button(body, "改名", 526, 632, 54, 32, function () {
+                let n = String(singleNameField.getText()).trim();
+                if (n) send("mic.rename", { stageId: state.stageId, id: current.id, name: n }, "");
+            }, { bg: C.raised, activeBg: C.white, border: C.hairline, radius: 8, fontScale: 0.82, enabled: canEdit });
+            let locTag = isHandheld ? "手持无线" : ("(" + current.x + ", " + current.y + ", " + current.z + ")");
+            text(body, micModelLabel(current.kind) + " · " + locTag, 592, 636, 444, 24, 0.80, C.muted, Align.right);
+            button(body, "开麦", 1052, 632, 112, 32, function () { patchMic({ enabled: true }, true); }, {
+                bg: C.raised, activeBg: C.white, border: C.hairline, activeBorder: C.whiteBorder, textColor: C.ink, activeText: C.darkInk, radius: 8, fontScale: 0.84,
+                active: function () { let f = targetFixture(); return f ? micStateOf(f).enabled : false; },
+                enabled: canEdit
+            });
+            button(body, "静音", 1172, 632, 112, 32, function () { patchMic({ enabled: false }, true); }, {
+                bg: C.raised, activeBg: C.off, border: C.hairline, activeBorder: C.off, textColor: C.ink, activeText: C.ink, radius: 8, fontScale: 0.84,
+                active: function () { let f = targetFixture(); return f ? !micStateOf(f).enabled : false; },
+                enabled: canEdit
+            });
+        }
+
+        let lx = 336, rx = 820, cw = 472;
+        let cardTop = 620;
+
+        let stH = 264, stY = cardTop - stH;
+        boxSurface(body, lx, stY, cw, stH, D_CARD);
+        text(body, "占麦状态与安全控制", lx + 16, stY + stH - 28, 220, 20, 0.92, C.ink);
+        boxSurface(body, lx + 16, stY + stH - 76, cw - 32, 38, D_WELL);
+        let statusDot = D.solid(micStatusColor(m), 5);
+        boxSurface(body, lx + 28, stY + stH - 62, 10, 10, statusDot);
+        let holderText = m.locked ? "已锁定禁用"
+            : (m.activeUserName ? ((isHandheld ? "当前手持：" : "当前占麦：") + m.activeUserName) : "当前空闲");
+        text(body, holderText, lx + 46, stY + stH - 68, cw - 178, 22, 0.86, m.locked ? C.offHex : C.ink);
+        if (!batchMode) {
+            button(body, isHandheld ? "强制闭麦" : "踢出占麦", lx + cw - 118, stY + stH - 71, 94, 28, function () {
+                send("mic.kick", { stageId: state.stageId, id: current.id }, "");
+            }, {
+                bg: C.card, activeBg: C.off, border: C.strongBorder, hoverBorder: C.off, textColor: C.ink, radius: 6, fontScale: 0.78,
+                enabled: function () { return canEdit() && !!micStateOf(current).activeUserName; }
+            });
+        }
+
+        text(body, "耳返监听（演出者听自己扩音）", lx + 16, stY + 146, 260, 20, 0.84, C.secondary);
+        makeSeg(body, [["耳返关闭", false], ["耳返开启", true]],
+            lx + 16, stY + 106, cw - 32, 34,
+            function () { let f = targetFixture(); return f ? micStateOf(f).earMonitor : false; },
+            function (val) { patchMic({ earMonitor: !!val }, true); });
+
+        text(body, "权限锁定（禁用所有玩家使用此麦）", lx + 16, stY + 66, 280, 20, 0.84, C.secondary);
+        makeSeg(body, [["正常可用", false], ["锁定禁用", true]],
+            lx + 16, stY + 24, cw - 32, 34,
+            function () { let f = targetFixture(); return f ? micStateOf(f).locked : false; },
+            function (val) { patchMic({ locked: !!val }, true); });
+
+        let gnH = 160, gnY = stY - 12 - gnH;
+        boxSurface(body, lx, gnY, cw, gnH, D_CARD);
+        text(body, "拾音增益", lx + 16, gnY + gnH - 28, 160, 20, 0.92, C.ink);
+        button(body, "恢复 100%", lx + cw - 96, gnY + gnH - 30, 80, 24, function () {
+            patchMic({ gain: 1.0 }, true);
+        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 6, fontScale: 0.76, enabled: canEdit });
+        makeSlider(body, "麦克风增益", "mic.gainPct", 0, 200, 5, lx + 16, gnY + 72, cw - 32,
+            function (v) { return Math.round(v) + "%"; },
+            function (v) { patchMic({ gain: Math.round(v) / 100.0 }, false); });
+        text(body, "声音经 Simple Voice Chat 采集后推送至本舞台所有已开启音响", lx + 16, gnY + 20, cw - 32, 24, 0.76, C.muted);
+
+        let rhH = 572, rhY = cardTop - rhH;
+        boxSurface(body, rx, rhY, cw, rhH, D_CARD);
+        text(body, "发放舞台无线麦克风", rx + 16, rhY + rhH - 28, 240, 20, 0.92, C.ink);
+        button(body, "发给自己", rx + cw - 108, rhY + rhH - 30, 92, 26, function () {
+            send("mic.giveHandheld", { stageId: state.stageId, player: String(monoHost.playerName()) }, "");
+        }, { bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 6, fontScale: 0.78, primary: true, enabled: canEditStage });
+
+        let pListX = rx + 16, pListY = rhY + 74, pListW = cw - 32, pListH = rhH - 120;
+        boxSurface(body, pListX, pListY, pListW, pListH, D_WELL);
+        let online = Array.isArray(state.players) ? state.players : [];
+        if (!online.length) {
+            text(body, "当前无在线玩家", pListX + 12, pListY + Math.floor(pListH / 2) - 12, pListW - 24, 24, 0.84, C.muted, Align.center);
+        } else {
+            let rowH = 38;
+            let viewW = pListW - 8, viewH = pListH - 8;
+            let totalH = Math.max(viewH, online.length * rowH + 8);
+            let psb = scrollBox(body, pListX + 4, pListY + 4, viewW, viewH, totalH);
+            let curY = psb.height - 4;
+            let rowW = viewW - 14;
+            online.forEach(function (pl) {
+                curY -= rowH;
+                let pName = String(pl.id || "");
+                boxSurface(psb.inner, 2, curY + 3, rowW, 32, D.box(C.card, C.hairline, 1, 6));
+                text(psb.inner, pName, 14, curY + 9, rowW - 116, 20, 0.84, C.ink, Align.left);
+                button(psb.inner, "发放无线麦", rowW - 94, curY + 6, 86, 26, function () {
+                    send("mic.giveHandheld", { stageId: state.stageId, player: pName }, "");
+                }, {
+                    bg: C.raised, activeBg: C.white, border: C.strongBorder, activeBorder: C.whiteBorder,
+                    textColor: C.ink, activeText: C.darkInk, radius: 6, fontScale: 0.78, enabled: canEditStage
+                });
+            });
+            psb.pane.validate();
+            psb.pane.updateVisualScroll();
+        }
+
+        if (!batchMode && isHandheld) {
+            button(body, "删除该无线麦克风记录", rx + 16, rhY + 18, cw - 32, 36, function () {
+                confirmed("mic-del:" + current.id, function () {
+                    send("mic.deleteHandheld", { stageId: state.stageId, id: current.id }, "已删除无线麦");
+                });
+            }, {
+                bg: C.card, activeBg: C.off, border: C.hairline, hoverBorder: C.off,
+                textColor: C.secondary, activeText: C.ink, radius: 8, fontScale: 0.82, enabled: canEdit
+            });
+        } else {
+            text(body, "落地麦架由舞台绑定器接入，玩家靠近右键占麦、离麦或自动释放", rx + 16, rhY + 24, cw - 32, 24, 0.76, C.muted);
+        }
     }
 
     function currentViewSnapshot() {
@@ -2406,7 +2627,10 @@ this.monoConsole = (function () {
                 stageFixtures().map(function (f) {
                     let spTarget = f.speaker ? (f.speaker.videoTarget || "") : "";
                     let spCh = f.speaker ? (f.speaker.channel || "") : "";
-                    return [f.id, f.name, f.kind, f.group || "", !!f.vertical, f.stageId || "", spTarget, spCh];
+                    let micUser = f.microphone ? (f.microphone.activeUserName || "") : "";
+                    let micLock = f.microphone ? !!f.microphone.locked : false;
+                    let micMon = f.microphone ? !!f.microphone.earMonitor : false;
+                    return [f.id, f.name, f.kind, f.group || "", !!f.vertical, f.stageId || "", spTarget, spCh, micUser, micLock, micMon];
                 }),
                 stageScenes().map(function (s) { return [s.id, s.name, s.stageId || ""]; })
             ]);

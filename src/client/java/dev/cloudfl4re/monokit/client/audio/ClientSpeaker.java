@@ -49,6 +49,7 @@ public record ClientSpeaker(
             case LONG_SPEAKER -> FixturePlacement.LONG_SPEAKER_HEIGHT;
             case STACK_SPEAKER -> FixturePlacement.STACK_SPEAKER_HEIGHT;
             case SHORT_SPEAKER -> FixturePlacement.SHORT_SPEAKER_HEIGHT;
+            case SPEAKER -> FixturePlacement.SPEAKER_HEIGHT;
             default -> 1.0f;
         };
     }
@@ -73,6 +74,9 @@ public record ClientSpeaker(
     public Vec3 badgeAnchor() {
         Vec3 origin = acousticOrigin();
         Vec3 dir = facingVector();
+        if (kind != null && kind.isRoomSpeaker()) {
+            return new Vec3(origin.x + dir.x * 0.48, origin.y + 0.35, origin.z + dir.z * 0.48);
+        }
         return new Vec3(origin.x + dir.x * 0.78, origin.y, origin.z + dir.z * 0.78);
     }
 

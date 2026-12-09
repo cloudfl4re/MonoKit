@@ -22,6 +22,12 @@ public final class FixtureFootprint {
         if ("stack_speaker".equals(kind)) {
             return spanCells(3, "up");
         }
+        if ("speaker".equals(kind)) {
+            return List.of(new Cell(0, 0, 0));
+        }
+        if ("mic_stand".equals(kind)) {
+            return spanCells(2, "up");
+        }
         int len = switch (kind == null ? "" : kind) {
             case "truss_1" -> 1;
             case "truss_2" -> 2;

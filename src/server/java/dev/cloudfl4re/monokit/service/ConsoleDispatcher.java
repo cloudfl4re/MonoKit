@@ -25,6 +25,7 @@ public final class ConsoleDispatcher {
     private final GroupManager groups;
     private final SceneManager scenes;
     private final StageManager stages;
+    private final MicrophoneManager microphones;
     private final SharedConsoleRegistry sharedConsoles;
     private final FixtureItems items;
     private final StateEditor editor = new StateEditor();
@@ -35,14 +36,15 @@ public final class ConsoleDispatcher {
     private final Runnable changed;
 
     public ConsoleDispatcher(FixtureManager fixtures, FixtureWorld world, GroupManager groups, SceneManager scenes,
-                             StageManager stages, SharedConsoleRegistry sharedConsoles, FixtureItems items,
-                             MessageCatalog messages, SubscriptionManager subscriptions,
+                             StageManager stages, MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
+                             FixtureItems items, MessageCatalog messages, SubscriptionManager subscriptions,
                              Supplier<ServerSettings.Snapshot> settingsSupplier, Runnable changed) {
         this.fixtures = fixtures;
         this.world = world;
         this.groups = groups;
         this.scenes = scenes;
         this.stages = stages;
+        this.microphones = microphones;
         this.sharedConsoles = sharedConsoles;
         this.items = items;
         this.messages = messages;
@@ -86,6 +88,24 @@ public final class ConsoleDispatcher {
                 }
                 case "fixture.patch" -> patch(data);
                 case "speaker.patch" -> patchSpeaker(data);
+                case "mic.patch" -> patchMic(data);
+                case "mic.kick" -> {
+                    String stageId = optStageId(data);
+                    microphones.kick(uuid(data, "id"), stageId);
+                    reply.addProperty("message", messages.text("mic_kicked_console"));
+                }
+                case "mic.giveHandheld" -> {
+                    reply.addProperty("message", giveHandheldMic(data));
+                }
+                case "mic.rename" -> {
+                    String stageId = optStageId(data);
+                    microphones.rename(uuid(data, "id"), stageId, data.get("name").getAsString());
+                }
+                case "mic.deleteHandheld" -> {
+                    String stageId = optStageId(data);
+                    microphones.deleteHandheld(uuid(data, "id"), stageId);
+                    reply.addProperty("message", messages.text("mic_handheld_deleted"));
+                }
                 case "fixture.holdStrobe" -> {
                     String stageId = optStageId(data);
                     var targetIds = stageFixtureIds(data, stageId);
@@ -159,6 +179,7 @@ public final class ConsoleDispatcher {
                     var record = requireBoundFixture(uuid(data, "id"), stageId);
                     record.name = Names.validate(data.get("name").getAsString());
                     if (record.type().isSpeaker()) fixtures.touchSpeaker(record.id);
+                    else if (record.type().isMicStand()) fixtures.touchMicStand(record.id);
                 }
                 case "fixture.setGroup" -> {
                     String stageId = optStageId(data);
@@ -275,6 +296,36 @@ public final class ConsoleDispatcher {
             changes.put(id, speakerEditor.apply(record.speakerState(), record.type(), body));
         }
         fixtures.setSpeakerBatch(changes);
+    }
+
+    private void patchMic(JsonObject data) {
+        if (microphones == null) throw new IllegalArgumentException("invalid");
+        String stageId = optStageId(data);
+        var targetIds = ids(data);
+        if (targetIds.isEmpty() || targetIds.size() > 512) throw new IllegalArgumentException("invalid");
+        var body = data.getAsJsonObject("patch");
+        for (var id : targetIds) {
+            microphones.patch(id, stageId, body);
+        }
+    }
+
+    private String giveHandheldMic(JsonObject data) {
+        if (microphones == null || items == null) throw new IllegalArgumentException("invalid");
+        var stage = stages.require(requireStageId(data));
+        String playerName = optStr(data, "player", "");
+        if (playerName.isEmpty() || Bukkit.getServer() == null) throw new IllegalArgumentException("player_required");
+        var player = Bukkit.getPlayerExact(playerName);
+        if (player == null || !player.isOnline()) throw new IllegalArgumentException("player_required");
+        String customName = optStr(data, "name", "");
+        var created = microphones.createHandheld(stage.id().toString(), customName);
+        var micItem = microphones.createHandheldItem(created);
+        var leftover = player.getInventory().addItem(micItem);
+        if (!leftover.isEmpty()) {
+            for (var drop : leftover.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), drop);
+            }
+        }
+        return messages.text("mic_handheld_given", player.getName(), created.name, stage.name());
     }
 
     private void resetType(String stageId, String rawKind) {

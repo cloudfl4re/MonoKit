@@ -13,6 +13,8 @@
     "monokit:truss_corner",
     "monokit:short_speaker",
     "monokit:long_speaker",
-    "monokit:stack_speaker"
+    "monokit:stack_speaker",
+    "monokit:speaker",
+    "monokit:mic_stand"
   ]
 }

@@ -41,6 +41,7 @@ public final class ClientRegistration {
             @Override public BlockEntityWithoutLevelRenderer getCustomRenderer(){if(renderer==null)renderer=new FixtureItemRenderer();return renderer;}
         };
         event.registerItem(extensions, FixtureItemRegistry.items());
+        event.registerItem(extensions, FixtureItemRegistry.handheldMic());
         event.registerItem(extensions, Items.PAPER);
     }
     @SubscribeEvent public static void blockEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {

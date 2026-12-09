@@ -14,9 +14,7 @@
 /lib/*
 !/lib/api/
 /lib/api/*
-!/lib/api/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar
-!/lib/api/paper-api-1.21.1.jar
-!/lib/api/VideoPlayer-NeoForge-1.21.1-2.0.4.jar
+!/lib/api/*.jar
 !/lib/client/
 /lib/client/*
 !/lib/client/*.jar

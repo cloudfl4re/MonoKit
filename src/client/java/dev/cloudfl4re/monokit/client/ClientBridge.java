@@ -2,8 +2,11 @@ package dev.cloudfl4re.monokit.client;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.cloudfl4re.monokit.client.audio.ClientMic;
+import dev.cloudfl4re.monokit.client.audio.ClientMicrophones;
 import dev.cloudfl4re.monokit.client.audio.ClientSpeaker;
 import dev.cloudfl4re.monokit.client.audio.ClientSpeakers;
+import dev.cloudfl4re.monokit.client.audio.SpeakerOverlayRenderer;
 import dev.cloudfl4re.monokit.client.audio.VideoPlayerAudioBridge;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.SpeakerChannel;
@@ -26,8 +29,10 @@ import net.neoforged.neoforge.network.payload.MinecraftRegisterPayload;
 public final class ClientBridge {
     private static final HashMap<UUID,ClientFixture> staged=new HashMap<>();
     private static final HashMap<UUID,ClientSpeaker> stagedSpeakers=new HashMap<>();
+    private static final HashMap<UUID,ClientMic> stagedMics=new HashMap<>();
     private static long generation=-1;
     private static long speakerGeneration=-1;
+    private static long micGeneration=-1;
     private static boolean directoryReady;
     private static int syncDelay;
     private static volatile Runnable consoleToggle;
@@ -163,6 +168,42 @@ public final class ClientBridge {
                 if (sp != null) {
                     ClientSpeakers.upsert(sp);
                     stagedSpeakers.put(sp.id(), sp);
+                    SpeakerOverlayRenderer.notifySpeakerUpdated(sp);
+                }
+            }
+            case "mics" -> {
+                long batch = json.get("generation").getAsLong();
+                if (json.get("reset").getAsBoolean()) {
+                    micGeneration = batch;
+                    stagedMics.clear();
+                }
+                if (batch != micGeneration) return;
+                for (var element : json.getAsJsonArray("entries")) {
+                    ClientMic mic = parseMic(element.getAsJsonObject());
+                    if (mic != null) stagedMics.put(mic.id(), mic);
+                    if (stagedMics.size() > 4096) {
+                        stagedMics.clear();
+                        micGeneration = -1;
+                        return;
+                    }
+                }
+                if (json.get("last").getAsBoolean()) {
+                    ClientMicrophones.replace(stagedMics);
+                }
+            }
+            case "mic" -> {
+                ClientMic mic = parseMic(json);
+                if (mic != null) {
+                    ClientMicrophones.upsert(mic);
+                    stagedMics.put(mic.id(), mic);
+                }
+            }
+            case "mic_remove" -> {
+                try {
+                    UUID id = UUID.fromString(json.get("id").getAsString());
+                    ClientMicrophones.remove(id);
+                    stagedMics.remove(id);
+                } catch (RuntimeException ignored) {
                 }
             }
             default -> { }
@@ -191,14 +232,43 @@ public final class ClientBridge {
             return null;
         }
     }
+    private static ClientMic parseMic(JsonObject m) {
+        try {
+            UUID id = UUID.fromString(m.get("id").getAsString());
+            String name = m.has("name") && !m.get("name").isJsonNull() ? m.get("name").getAsString() : "";
+            boolean stand = m.has("stand") && m.get("stand").isJsonPrimitive() && m.get("stand").getAsBoolean();
+            BlockPos pos = stand
+                    ? new BlockPos(m.get("x").getAsInt(), m.get("y").getAsInt(), m.get("z").getAsInt())
+                    : BlockPos.ZERO;
+            String stageId = m.has("stageId") && !m.get("stageId").isJsonNull() ? m.get("stageId").getAsString() : "";
+            boolean enabled = m.has("enabled") && m.get("enabled").isJsonPrimitive() && m.get("enabled").getAsBoolean();
+            boolean locked = m.has("locked") && m.get("locked").isJsonPrimitive() && m.get("locked").getAsBoolean();
+            boolean earMonitor = m.has("earMonitor") && m.get("earMonitor").isJsonPrimitive() && m.get("earMonitor").getAsBoolean();
+            double gain = m.has("gain") && m.get("gain").isJsonPrimitive() ? m.get("gain").getAsDouble() : 1.0;
+            UUID activeUserId = null;
+            if (m.has("activeUserId") && m.get("activeUserId").isJsonPrimitive()) {
+                String rawUser = m.get("activeUserId").getAsString();
+                if (!rawUser.isEmpty()) activeUserId = UUID.fromString(rawUser);
+            }
+            String activeUserName = m.has("activeUserName") && !m.get("activeUserName").isJsonNull()
+                    ? m.get("activeUserName").getAsString() : "";
+            long rev = m.has("revision") && m.get("revision").isJsonPrimitive() ? m.get("revision").getAsLong() : 0L;
+            return new ClientMic(id, name, stand, pos, stageId, enabled, locked, earMonitor, gain, activeUserId, activeUserName, rev);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
     public static void clearDirectory(){
         ClientFixtures.clear();
         ClientSpeakers.clear();
+        ClientMicrophones.clear();
         ClientConnection.subscribe(Set.of());
         staged.clear();
         stagedSpeakers.clear();
+        stagedMics.clear();
         generation = -1;
         speakerGeneration = -1;
+        micGeneration = -1;
         directoryReady = false;
         syncDelay = 0;
     }

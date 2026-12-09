@@ -22,6 +22,8 @@ public final class FixturePlacement {
     public static final float SHORT_SPEAKER_HEIGHT = 2.753f;
     public static final float LONG_SPEAKER_HEIGHT = 4.816f;
     public static final float STACK_SPEAKER_HEIGHT = 2.375f;
+    public static final float SPEAKER_HEIGHT = 0.9375f;
+    public static final float MIC_STAND_HEIGHT = 1.72f;
 
     public static final float LASER_PIVOT_Y = 0.35f;
     public static final float LASER_WALL_DY = 0.15f;
@@ -52,6 +54,9 @@ public final class FixturePlacement {
     private static final VoxelShape LONG_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 13.06, 16.0);
     private static final VoxelShape LONG_SPEAKER_CAP_CEILING = Block.box(0.0, 2.94, 0.0, 16.0, 16.0, 16.0);
     private static final VoxelShape STACK_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 6.0, 16.0);
+    private static final VoxelShape[] SPEAKER_SHAPES = rotatedShapes(0.15, 0.0, 0.15, 0.85, 0.94, 0.85);
+    private static final VoxelShape MIC_STAND_BASE_SHAPE = Block.box(4.0, 0.0, 4.0, 12.0, 16.0, 12.0);
+    private static final VoxelShape MIC_STAND_TOP_SHAPE = Block.box(4.5, 0.0, 4.5, 11.5, 12.5, 11.5);
 
     static {
         PROFILE_SHAPES[Mount.FLOOR.ordinal()] = rotatedShapes(0.20, 0.00, 0.09, 0.80, 0.94, 0.75);
@@ -209,7 +214,21 @@ public final class FixturePlacement {
             case TRUSS_CORNER -> TRUSS_CORNER_SHAPES[mount.ordinal()][dir];
             case TRUSS_1, TRUSS_2, TRUSS_3, TRUSS, TRUSS_VERTICAL,
                  SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER -> Shapes.block();
+            case SPEAKER -> SPEAKER_SHAPES[dir];
+            case MIC_STAND -> MIC_STAND_BASE_SHAPE;
+            case HANDHELD_MIC -> Shapes.block();
         };
+    }
+
+    public static VoxelShape speakerShape(FixtureKind kind, Direction facing, Mount mount, int part) {
+        if (kind == FixtureKind.SPEAKER) {
+            return SPEAKER_SHAPES[facingIndex(facing)];
+        }
+        return speakerShape(kind, mount, part);
+    }
+
+    public static VoxelShape micStandShape(int part) {
+        return part == 0 ? MIC_STAND_BASE_SHAPE : MIC_STAND_TOP_SHAPE;
     }
 
     public static VoxelShape speakerShape(FixtureKind kind, Mount mount, int part) {

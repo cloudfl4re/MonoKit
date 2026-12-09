@@ -12,7 +12,7 @@ public final class MonoCompletion implements TabCompleter {
         if(!sender.hasPermission("monokit.admin"))return List.of();
         List<String> values=List.of();
         String sub=args.length>0?args[0].toLowerCase(Locale.ROOT):"";
-        if(args.length==1)values=List.of("status","reload","give","place","console","speaker");
+        if(args.length==1)values=List.of("status","reload","give","place","console","speaker","mic");
         else if(args.length==2&&sub.equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
         else if(args.length==2&&sub.equals("speaker"))values=List.of("info","channel","toggle","bind","gain","range");
         else if(args.length==3&&sub.equals("speaker")){
@@ -20,10 +20,17 @@ public final class MonoCompletion implements TabCompleter {
             if(act.equals("channel"))values=List.of("left","right","mono");
             else if(act.equals("bind"))values=List.of("auto");
             else if(act.equals("gain"))values=List.of("50","100","150","200");
-            else if(act.equals("range"))values=List.of("32","64","72","96","128");
+            else if(act.equals("range"))values=List.of("28","32","64","72","96","128");
         }
-        else if(args.length==2&&sub.equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker","wrench");}
-        else if(args.length==2&&sub.equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker");}
+        else if(args.length==2&&sub.equals("mic"))values=List.of("give","bind","toggle","monitor","lock","kick","gain");
+        else if(args.length==3&&sub.equals("mic")){
+            String act=args[1].toLowerCase(Locale.ROOT);
+            if(act.equals("gain"))values=List.of("50","100","150","200");
+            else if(act.equals("bind"))values=List.of("clear");
+        }
+        else if(args.length==4&&sub.equals("mic")&&args[1].equalsIgnoreCase("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==2&&sub.equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker","speaker","mic_stand","handheld_mic","wrench");}
+        else if(args.length==2&&sub.equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker","speaker","mic_stand");}
         else if(args.length==3&&sub.equals("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
         else if(args.length==3&&sub.equals("place"))values=Bukkit.getWorlds().stream().map(org.bukkit.World::getName).toList();
         else if(args.length==4&&sub.equals("give"))values=List.of("1","8","16","64");

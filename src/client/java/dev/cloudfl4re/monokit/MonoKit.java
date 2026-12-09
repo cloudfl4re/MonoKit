@@ -1,6 +1,7 @@
 package dev.cloudfl4re.monokit;
 
 import dev.cloudfl4re.monokit.client.audio.SpatialAudioEngine;
+import dev.cloudfl4re.monokit.client.audio.SpeakerStreamRouter;
 import dev.cloudfl4re.monokit.client.audio.VideoPlayerAudioBridge;
 import dev.cloudfl4re.monokit.network.NetworkRegistration;
 import net.neoforged.api.distmarker.Dist;
@@ -20,6 +21,9 @@ public final class MonoKit {
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(VideoPlayerAudioBridge::install);
+        event.enqueueWork(() -> {
+            SpeakerStreamRouter.install();
+            VideoPlayerAudioBridge.install();
+        });
     }
 }

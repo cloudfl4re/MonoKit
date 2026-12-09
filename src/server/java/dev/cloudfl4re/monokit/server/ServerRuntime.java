@@ -34,6 +34,8 @@ public final class ServerRuntime implements AutoCloseable {
     private final StageManager stages;
     private final FixtureItems items;
     private final FixtureWorld world;
+    private final VoiceBridgeClient voiceBridge;
+    private final MicrophoneManager microphones;
     private final UdpServer udp;
     private final SubscriptionManager subscriptions;
     private final SaveCoordinator saves;
@@ -58,10 +60,13 @@ public final class ServerRuntime implements AutoCloseable {
         items=new FixtureItems(plugin,messages);world=new FixtureWorld(fixtures,items,this::changed);
         scenes=new SceneManager(document,fixtures);
         stages=new StageManager(document,fixtures,scenes,sharedConsoles);
+        voiceBridge=new VoiceBridgeClient(plugin.getLogger());
+        microphones=new MicrophoneManager(document,fixtures,stages,items,voiceBridge,this::changed,(p,key) -> message(p,key));
+        stages.setOnDeleteStage(microphones::unbindStage);
         for(var level:Bukkit.getWorlds())for(var chunk:level.getLoadedChunks())world.load(chunk);
         udp=new UdpServer(settings.udpBind(),settings.udpPort(),error -> plugin.getLogger().severe(messages.text("udp_failed",error)));
-        subscriptions=new SubscriptionManager(plugin,udp,fixtures);
-        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed);
+        subscriptions=new SubscriptionManager(plugin,udp,fixtures,microphones);
+        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,microphones,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed);
         saves=new SaveCoordinator(storage,error -> plugin.getLogger().severe(messages.text("save_failed",error)));
         publish();
         web.start(java.nio.file.Path.of("lib/monokit"),settings,() -> published,this::enqueue,() -> settings.wsSecret(),error -> plugin.getLogger().severe(messages.text("gateway_failed",error)));
@@ -78,6 +83,7 @@ public final class ServerRuntime implements AutoCloseable {
         if(closed)return;
         for(int count=0;count<32;count++){var command=commands.poll();if(command==null)break;command.reply().accept(dispatcher.execute(command.request()));}
         fixtures.updateFollowTargets();
+        microphones.tick();
         subscriptions.update(settings.viewRange());
         ticks++;
         long sharedVer = sharedConsoles.version();
@@ -87,14 +93,15 @@ public final class ServerRuntime implements AutoCloseable {
             consoleStorage.submit(sharedConsoles.encodePersisted());
         }
     }
-    private void publish(){published=snapshot.encode(document,fixtures,stages,sharedConsoles,udp,web.status(),settings.udpPort());}
+    private void publish(){published=snapshot.encode(document,fixtures,stages,microphones,sharedConsoles,udp,web.status(),settings.udpPort());}
     public void changed(){dirty=true;}
     public void login(Player player){if(!closed)subscriptions.login(player,settings);}
     public void syncViewer(Player player, boolean directory){if(!closed)subscriptions.sync(player,settings,directory);}
-    public void logout(UUID id){subscriptions.logout(id);}
+    public void logout(UUID id){microphones.releasePlayer(id);subscriptions.logout(id);}
     public FixtureItems items(){return items;}
     public FixtureManager fixtures(){return fixtures;}
     public StageManager stages(){return stages;}
+    public MicrophoneManager microphones(){return microphones;}
     public FixtureWorld world(){return world;}
     public ServerSettings.Snapshot settings(){return settings;}
     public void message(CommandSender sender,String key,Object...args){
@@ -133,7 +140,7 @@ public final class ServerRuntime implements AutoCloseable {
         closed=true;
         consoleStorage.submit(sharedConsoles.encodePersisted());
         consoleStorage.close();
-        web.close();udp.close();commands.clear();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();
+        web.close();udp.close();commands.clear();microphones.close();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();
     }
     private record Command(String request,Consumer<String> reply){}
 }

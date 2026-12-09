@@ -19,6 +19,8 @@
   "block.monokit.short_speaker": "MonoKit Short Line Array Speaker",
   "block.monokit.long_speaker": "MonoKit Long Line Array Speaker",
   "block.monokit.stack_speaker": "MonoKit Stacked Line Array Speaker",
+  "block.monokit.speaker": "MonoKit Speaker",
+  "block.monokit.mic_stand": "MonoKit Mic Stand",
   "item.monokit.laser": "MonoKit Laser",
   "item.monokit.profile": "MonoKit Spotlight",
   "item.monokit.follow": "MonoKit Following Light",
@@ -32,6 +34,9 @@
   "item.monokit.short_speaker": "MonoKit Short Line Array Speaker",
   "item.monokit.long_speaker": "MonoKit Long Line Array Speaker",
   "item.monokit.stack_speaker": "MonoKit Stacked Line Array Speaker",
+  "item.monokit.speaker": "MonoKit Speaker",
+  "item.monokit.mic_stand": "MonoKit Mic Stand",
+  "item.monokit.handheld_mic": "MonoKit Handheld Wireless Mic",
   "item.monokit.wrench": "MonoKit Lighting Wrench",
   "item.monokit.stage_binder": "MonoKit Stage Binder",
   "item.monokit.logo": "MonoKit"

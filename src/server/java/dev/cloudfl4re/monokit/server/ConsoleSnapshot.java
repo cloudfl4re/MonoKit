@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import dev.cloudfl4re.monokit.network.UdpServer;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import dev.cloudfl4re.monokit.service.FixtureManager;
+import dev.cloudfl4re.monokit.service.MicrophoneManager;
 import dev.cloudfl4re.monokit.service.SharedConsoleRegistry;
 import dev.cloudfl4re.monokit.service.StageManager;
 import org.bukkit.Bukkit;
@@ -14,7 +15,8 @@ public final class ConsoleSnapshot {
     private final Gson gson = new Gson();
 
     public String encode(ShowDocument document, FixtureManager fixtures, StageManager stages,
-                         SharedConsoleRegistry sharedConsoles, UdpServer udp, String webStatus, int udpPort) {
+                         MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
+                         UdpServer udp, String webStatus, int udpPort) {
         var result = new JsonObject();
         result.addProperty("type", "state");
         result.addProperty("version", 3);
@@ -41,8 +43,42 @@ public final class ConsoleSnapshot {
                 spJson.addProperty("revision", sp.revision());
                 value.add("speaker", spJson);
             }
+            if (fixture.type().isMicStand()) {
+                var mic = fixture.micState();
+                var micJson = new JsonObject();
+                micJson.addProperty("enabled", mic.enabled());
+                micJson.addProperty("locked", mic.locked());
+                micJson.addProperty("earMonitor", mic.earMonitor());
+                micJson.addProperty("gain", mic.gain());
+                micJson.addProperty("activeUserId", fixture.activeUserId == null ? "" : fixture.activeUserId.toString());
+                micJson.addProperty("activeUserName", fixture.activeUserName == null ? "" : fixture.activeUserName);
+                micJson.addProperty("revision", mic.revision());
+                value.add("microphone", micJson);
+            }
             values.add(value);
         });
+        if (microphones != null) {
+            for (var hh : microphones.allHandheld()) {
+                var mic = hh.micState();
+                var value = new JsonObject();
+                value.addProperty("id", hh.id.toString());
+                value.addProperty("name", hh.name);
+                value.addProperty("kind", "handheld_mic");
+                value.addProperty("stageId", hh.stageId == null ? "" : hh.stageId);
+                value.addProperty("group", "");
+                value.addProperty("loaded", hh.holderId != null);
+                var micJson = new JsonObject();
+                micJson.addProperty("enabled", mic.enabled());
+                micJson.addProperty("locked", mic.locked());
+                micJson.addProperty("earMonitor", mic.earMonitor());
+                micJson.addProperty("gain", mic.gain());
+                micJson.addProperty("activeUserId", hh.holderId == null ? "" : hh.holderId.toString());
+                micJson.addProperty("activeUserName", hh.holderName == null ? "" : hh.holderName);
+                micJson.addProperty("revision", mic.revision());
+                value.add("microphone", micJson);
+                values.add(value);
+            }
+        }
         result.add("fixtures", values);
         var stageArray = new JsonArray();
         stages.all().forEach(stage -> {

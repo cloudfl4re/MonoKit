@@ -29,46 +29,51 @@ public record SpeakerState(
             case LONG_SPEAKER -> 96.0;
             case STACK_SPEAKER -> 72.0;
             case SHORT_SPEAKER -> 64.0;
+            case SPEAKER -> 28.0;
             default -> 64.0;
         };
     }
 
     public static double defaultReferenceDistance(FixtureKind kind) {
-        if (kind == null) return 10.0;
+        if (kind == null) return 16.0;
         return switch (kind) {
-            case LONG_SPEAKER -> 16.0;
-            case STACK_SPEAKER -> 12.0;
-            case SHORT_SPEAKER -> 10.0;
-            default -> 10.0;
+            case LONG_SPEAKER -> 24.0;
+            case STACK_SPEAKER -> 18.0;
+            case SHORT_SPEAKER -> 16.0;
+            case SPEAKER -> 10.0;
+            default -> 16.0;
         };
     }
 
     public static float defaultInnerConeAngle(FixtureKind kind) {
-        if (kind == null) return 110f;
+        if (kind == null) return 120f;
         return switch (kind) {
-            case LONG_SPEAKER -> 105f;
-            case STACK_SPEAKER -> 115f;
-            case SHORT_SPEAKER -> 110f;
-            default -> 110f;
+            case LONG_SPEAKER -> 115f;
+            case STACK_SPEAKER -> 125f;
+            case SHORT_SPEAKER -> 120f;
+            case SPEAKER -> 160f;
+            default -> 120f;
         };
     }
 
     public static float defaultOuterConeAngle(FixtureKind kind) {
-        if (kind == null) return 220f;
+        if (kind == null) return 240f;
         return switch (kind) {
-            case LONG_SPEAKER -> 215f;
-            case STACK_SPEAKER -> 225f;
-            case SHORT_SPEAKER -> 220f;
-            default -> 220f;
+            case LONG_SPEAKER -> 235f;
+            case STACK_SPEAKER -> 245f;
+            case SHORT_SPEAKER -> 240f;
+            case SPEAKER -> 285f;
+            default -> 240f;
         };
     }
 
     public static float defaultOuterConeGain(FixtureKind kind) {
-        if (kind == null) return 0.35f;
+        if (kind == null) return 0.52f;
         return switch (kind) {
-            case STACK_SPEAKER -> 0.38f;
-            case LONG_SPEAKER, SHORT_SPEAKER -> 0.35f;
-            default -> 0.35f;
+            case STACK_SPEAKER -> 0.55f;
+            case SPEAKER -> 0.72f;
+            case LONG_SPEAKER, SHORT_SPEAKER -> 0.52f;
+            default -> 0.52f;
         };
     }
 

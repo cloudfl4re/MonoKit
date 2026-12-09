@@ -19,6 +19,7 @@ public final class FixtureItems {
     public final NamespacedKey verticalKey;
     public final NamespacedKey stageBinderIdKey;
     public final NamespacedKey stageBinderNameKey;
+    public final NamespacedKey handheldMicIdKey;
     private final MessageCatalog messages;
     private final EnumMap<FixtureKind, org.bukkit.inventory.ItemType> types = new EnumMap<>(FixtureKind.class);
     private final EnumMap<Material, FixtureKind> kinds = new EnumMap<>(Material.class);
@@ -26,6 +27,8 @@ public final class FixtureItems {
     private final Material wrenchMaterial;
     private final org.bukkit.inventory.ItemType stageBinderType;
     private final Material stageBinderMaterial;
+    private final org.bukkit.inventory.ItemType handheldMicType;
+    private final Material handheldMicMaterial;
 
     public FixtureItems(JavaPlugin plugin, MessageCatalog messages) {
         this.messages = messages;
@@ -34,6 +37,7 @@ public final class FixtureItems {
         verticalKey = new NamespacedKey(plugin, "fixture_vertical");
         stageBinderIdKey = new NamespacedKey(plugin, "stage_binder_id");
         stageBinderNameKey = new NamespacedKey(plugin, "stage_binder_name");
+        handheldMicIdKey = new NamespacedKey(plugin, "handheld_mic_id");
         for (var kind : FixtureKind.values()) {
             if (!kind.hasBlockItem()) continue;
             var key = new NamespacedKey("monokit", kind.name().toLowerCase(Locale.ROOT));
@@ -51,6 +55,11 @@ public final class FixtureItems {
         stageBinderType = org.bukkit.Registry.ITEM.get(binderKey);
         if (stageBinderType == null || stageBinderType.asMaterial() == null) throw new IllegalStateException(messages.text("item_registry_missing", binderKey));
         stageBinderMaterial = stageBinderType.asMaterial();
+
+        var micKey = new NamespacedKey("monokit", "handheld_mic");
+        handheldMicType = org.bukkit.Registry.ITEM.get(micKey);
+        if (handheldMicType == null || handheldMicType.asMaterial() == null) throw new IllegalStateException(messages.text("item_registry_missing", micKey));
+        handheldMicMaterial = handheldMicType.asMaterial();
     }
 
     public ItemStack create(FixtureKind kind) {
@@ -59,7 +68,13 @@ public final class FixtureItems {
         var meta = item.getItemMeta();
         String name = effective.name().toLowerCase(Locale.ROOT);
         meta.setDisplayName(messages.text("item_" + name));
-        meta.setLore(List.of(messages.text("item_lore")));
+        if (effective == FixtureKind.SPEAKER) {
+            meta.setLore(List.of(messages.text("item_speaker_lore")));
+        } else if (effective == FixtureKind.MIC_STAND) {
+            meta.setLore(List.of(messages.text("item_mic_stand_lore")));
+        } else {
+            meta.setLore(List.of(messages.text("item_lore")));
+        }
         meta.getPersistentDataContainer().set(kindKey, PersistentDataType.STRING, name);
         item.setItemMeta(meta);
         return item;
@@ -108,6 +123,44 @@ public final class FixtureItems {
         if (meta == null) return "";
         String id = meta.getPersistentDataContainer().get(stageBinderIdKey, PersistentDataType.STRING);
         return id == null ? "" : id;
+    }
+
+    public ItemStack createHandheldMic(UUID id, String displayName, String stageName, boolean live, boolean earMonitor) {
+        var item = handheldMicType.createItemStack();
+        refreshHandheldMicMeta(item, id, displayName, stageName, live, earMonitor);
+        return item;
+    }
+
+    public void refreshHandheldMicMeta(ItemStack item, UUID id, String displayName, String stageName, boolean live, boolean earMonitor) {
+        if (!isHandheldMic(item) || id == null) return;
+        var meta = item.getItemMeta();
+        if (meta == null) return;
+        String safeName = (displayName == null || displayName.isBlank()) ? messages.text("item_handheld_mic") : displayName;
+        String safeStage = (stageName == null || stageName.isBlank()) ? "未绑定" : stageName;
+        meta.setDisplayName(safeName);
+        meta.setLore(List.of(
+                messages.text("item_handheld_mic_lore_stage", safeStage),
+                messages.text("item_handheld_mic_lore_state", live ? "开麦" : "闭麦", earMonitor ? "开" : "关"),
+                messages.text("item_handheld_mic_lore_use")));
+        meta.getPersistentDataContainer().set(handheldMicIdKey, PersistentDataType.STRING, id.toString());
+        item.setItemMeta(meta);
+    }
+
+    public boolean isHandheldMic(ItemStack item) {
+        return item != null && item.getType() == handheldMicMaterial;
+    }
+
+    public UUID handheldMicId(ItemStack item) {
+        if (!isHandheldMic(item) || !item.hasItemMeta()) return null;
+        var meta = item.getItemMeta();
+        if (meta == null) return null;
+        String raw = meta.getPersistentDataContainer().get(handheldMicIdKey, PersistentDataType.STRING);
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public ItemStack display(FixtureKind kind, UUID id, boolean vertical) {
