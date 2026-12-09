@@ -1,5 +1,7 @@
 package dev.cloudfl4re.monokit.client;
 
+import dev.cloudfl4re.monokit.client.audio.SpatialAudioEngine;
+import dev.cloudfl4re.monokit.client.audio.SpeakerOverlayRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -30,6 +32,7 @@ public final class ClientEvents {
             PanelWashRenderer.render(event);
             PanelHaloRenderer.render(event);
             GlareRenderer.render(event);
+            SpeakerOverlayRenderer.render(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             PlayerLightRenderer.endWorldEntities();
             if (IrisFixturePass.active()) {
@@ -37,9 +40,11 @@ public final class ClientEvents {
             }
         }
     }
-    @SubscribeEvent public static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event){BeamOcclusion.invalidateChunkCache();FixtureAnimation.beginFrame();IrisFixturePass.clear();StaticFixturePass.clear();PanelHaloRenderer.clear();PlayerLightRenderer.beginFrame();}
+    @SubscribeEvent public static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event){SpatialAudioEngine.updateListenerFromClient();BeamOcclusion.invalidateChunkCache();FixtureAnimation.beginFrame();IrisFixturePass.clear();StaticFixturePass.clear();PanelHaloRenderer.clear();PlayerLightRenderer.beginFrame();}
     @SubscribeEvent public static void tick(ClientTickEvent.Post event){
         ClientBridge.tick();
+        SpatialAudioEngine.updateListenerFromClient();
+        SpeakerOverlayRenderer.tickActionBar();
         var connection=ClientConnection.current();var player=Minecraft.getInstance().player;
         if(++ticks%40==0&&connection!=null&&!connection.connected()&&player!=null)player.displayClientMessage(Component.translatable("message.monokit.udp_disconnected"),true);
     }

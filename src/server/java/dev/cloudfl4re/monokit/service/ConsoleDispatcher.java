@@ -28,6 +28,7 @@ public final class ConsoleDispatcher {
     private final SharedConsoleRegistry sharedConsoles;
     private final FixtureItems items;
     private final StateEditor editor = new StateEditor();
+    private final SpeakerStateEditor speakerEditor = new SpeakerStateEditor();
     private final MessageCatalog messages;
     private final SubscriptionManager subscriptions;
     private final Supplier<ServerSettings.Snapshot> settingsSupplier;
@@ -84,6 +85,7 @@ public final class ConsoleDispatcher {
                     persist = false;
                 }
                 case "fixture.patch" -> patch(data);
+                case "speaker.patch" -> patchSpeaker(data);
                 case "fixture.holdStrobe" -> {
                     String stageId = optStageId(data);
                     var targetIds = stageFixtureIds(data, stageId);
@@ -156,6 +158,7 @@ public final class ConsoleDispatcher {
                     String stageId = optStageId(data);
                     var record = requireBoundFixture(uuid(data, "id"), stageId);
                     record.name = Names.validate(data.get("name").getAsString());
+                    if (record.type().isSpeaker()) fixtures.touchSpeaker(record.id);
                 }
                 case "fixture.setGroup" -> {
                     String stageId = optStageId(data);
@@ -259,6 +262,21 @@ public final class ConsoleDispatcher {
         fixtures.setBatch(changes);
     }
 
+    private void patchSpeaker(JsonObject data) {
+        String stageId = optStageId(data);
+        var targetIds = stageFixtureIds(data, stageId);
+        if (targetIds.isEmpty() || targetIds.size() > 4096 || targetIds.stream().distinct().count() != targetIds.size()) {
+            throw new IllegalArgumentException("invalid");
+        }
+        var body = data.getAsJsonObject("patch");
+        var changes = new java.util.LinkedHashMap<UUID, dev.cloudfl4re.monokit.model.SpeakerState>();
+        for (var id : targetIds) {
+            var record = fixtures.requireSpeaker(id);
+            changes.put(id, speakerEditor.apply(record.speakerState(), record.type(), body));
+        }
+        fixtures.setSpeakerBatch(changes);
+    }
+
     private void resetType(String stageId, String rawKind) {
         String kind = FixtureManager.normalizeKind(rawKind);
         var patch = new JsonObject();
@@ -288,7 +306,7 @@ public final class ConsoleDispatcher {
     }
 
     private FixtureRecord requireBoundFixture(UUID id, String expectedStageId) {
-        var record = fixtures.require(id);
+        var record = fixtures.requireControllable(id);
         String actualStage = record.stageId == null ? "" : record.stageId;
         if (actualStage.isEmpty() || !stages.exists(actualStage)) {
             throw new IllegalArgumentException("fixture_unbound");

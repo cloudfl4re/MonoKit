@@ -74,7 +74,8 @@ this.monoConsole = (function () {
         { id: "laser", label: "激光" },
         { id: "q7", label: "Q7 方灯" },
         { id: "line", label: "Line 条灯" },
-        { id: "follow", label: "跟随灯" }
+        { id: "follow", label: "跟随灯" },
+        { id: "speaker", label: "音响" }
     ];
     let DEFAULTS = {
         pan: 0, tilt: 0, angle: 8, length: 24, alpha: 204,
@@ -82,9 +83,10 @@ this.monoConsole = (function () {
         "effect.amplitude": 45, "effect.freq": 0.15, "effect.rotateSpeed": 4,
         "effect.hsvSpeed": 3, "effect.phase": 0, "effect.saturation": 1,
         "effect.value": 1, "effect.strobeTicks": 4, "effect.breathePeriod": 3.0,
-        "effect.flowSpeed": 4.0, "effect.flowWidth": 3.0, "effect.flowGap": 2.0
+        "effect.flowSpeed": 4.0, "effect.flowWidth": 3.0, "effect.flowGap": 2.0,
+        "speaker.gainPct": 100, "speaker.maxDistance": 64
     };
-    let INT_KEYS = { beamCount: true, "effect.strobeTicks": true, alpha: true };
+    let INT_KEYS = { beamCount: true, "effect.strobeTicks": true, alpha: true, "speaker.gainPct": true, "speaker.maxDistance": true };
 
     let tabStates = {};
     KINDS.forEach(function (k) {
@@ -124,10 +126,11 @@ this.monoConsole = (function () {
     let lastPublishedPoseKey = "", lastPublishedViewKey = "", lastPublishedId = "", lastSharedPushAt = 0, lastPoseCheckAt = 0, wasDraggingWorld = false, applyingRemote = false;
     let rebuild = true, refreshing = false;
     let lastScreenW = -1, lastScreenH = -1, lastReveal = -1;
-    let pending = null, pendingAt = 0, pendingDelay = null, pendingCtrlAt = 0;
+    let pending = null, pendingSpeaker = null, pendingAt = 0, pendingDelay = null, pendingCtrlAt = 0;
     let requests = {}, confirmation = null, confirmationAt = 0, noticeUntil = 0;
     let heldStrobe = null, nextRenderStatus = 0;
     let listScrollPane = null, listScrollKind = "", stageScrollPane = null;
+    let speakerScreenScrollPane = null, speakerTargetField = null, lastVideoScreensKey = "";
     let followScrollPane = null, followDistLabels = [], followStatusLabel = null, followStatusDotBox = null, followCountLabel = null;
     let followMode = "follow", followModeClearUntil = 0;
     let rhythmPanes = null, rhythmOverride = null;
@@ -251,6 +254,64 @@ this.monoConsole = (function () {
     function hasBoundStage() { return !!currentStage(); }
     function canEditStage() { return connected() && hasBoundStage(); }
     function hasBeam(kind) { return kind === "profile" || kind === "follow" || kind === "laser"; }
+    function isSpeakerKind(kind) { return kind === "short_speaker" || kind === "long_speaker" || kind === "stack_speaker"; }
+    function matchesTabKind(f, tabKind) {
+        if (!f) return false;
+        return tabKind === "speaker" ? isSpeakerKind(f.kind) : f.kind === tabKind;
+    }
+    function speakerStateOf(f) {
+        let sp = f && f.speaker ? f.speaker : null;
+        return {
+            enabled: sp ? !!sp.enabled : true,
+            channel: sp && sp.channel ? String(sp.channel) : "mono",
+            gain: sp && isFinite(Number(sp.gain)) ? Number(sp.gain) : 1.0,
+            maxDistance: sp && isFinite(Number(sp.maxDistance)) ? Number(sp.maxDistance) : speakerDefaultRange(f ? f.kind : ""),
+            videoTarget: sp && sp.videoTarget ? String(sp.videoTarget) : ""
+        };
+    }
+    function speakerDefaultRange(kind) {
+        if (kind === "long_speaker") return 96;
+        if (kind === "stack_speaker") return 72;
+        return 64;
+    }
+    function speakerModelLabel(kind) {
+        if (kind === "long_speaker") return "长阵音响";
+        if (kind === "stack_speaker") return "落地线阵音响";
+        return "短阵音响";
+    }
+    function speakerChannelColor(ch) {
+        if (ch === "left") return 0x38bdf8;
+        if (ch === "right") return 0xf59e0b;
+        return 0xf4f4f5;
+    }
+    function speakerChannelLabel(ch) {
+        if (ch === "left") return "左声道";
+        if (ch === "right") return "右声道";
+        return "二合一单声道";
+    }
+    function speakerChannelShort(ch) {
+        if (ch === "left") return "L";
+        if (ch === "right") return "R";
+        return "M";
+    }
+    function readVideoScreens() {
+        try {
+            let raw = String(monoHost.videoScreensJson() || "[]");
+            let parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (ignored) {
+            return [];
+        }
+    }
+    function videoScreensKeyOf(list) {
+        return JSON.stringify(list.map(function (s) { return [s.key, !!s.playing, !!s.loaded, s.backend || ""]; }));
+    }
+    function isTypingTextField() {
+        let uf = uiScene.getKeyboardFocus();
+        let mf = mainScene.getKeyboardFocus();
+        return (uf && (uf === speakerTargetField || uf === singleNameField || uf === singleGroupField || uf === groupInputField || uf === sceneNameField))
+            || (mf && (mf === speakerTargetField || mf === singleNameField || mf === singleGroupField || mf === groupInputField || mf === sceneNameField));
+    }
     function stageFixtures() {
         if (!state.stageId) return [];
         return state.fixtures.filter(function (f) { return f.stageId === state.stageId; });
@@ -258,7 +319,7 @@ this.monoConsole = (function () {
     function kindFixtures(kind) {
         if (!state.stageId) return [];
         let k = kind || state.kind;
-        return state.fixtures.filter(function (f) { return f.kind === k && f.stageId === state.stageId; });
+        return state.fixtures.filter(function (f) { return matchesTabKind(f, k) && f.stageId === state.stageId; });
     }
     function stageScenes() {
         if (!state.stageId) return [];
@@ -495,6 +556,11 @@ this.monoConsole = (function () {
             pending = null;
             send("fixture.patch", { stageId: value.stageId || "", ids: value.ids, patch: value.patch }, "");
         }
+        if (pendingSpeaker) {
+            let value = pendingSpeaker;
+            pendingSpeaker = null;
+            send("speaker.patch", { stageId: value.stageId || "", ids: value.ids, patch: value.patch }, "");
+        }
         flushCtrl();
     }
     function flushCtrl() {
@@ -506,7 +572,7 @@ this.monoConsole = (function () {
         pendingCtrlAt = 0;
     }
     function queueGroupDelay(kind, ticks) {
-        if (!canEditStage()) return;
+        if (!canEditStage() || kind === "speaker") return;
         pendingDelay = { stageId: state.stageId, kind: kind, ticks: Math.round(ticks) };
         if (!pendingCtrlAt) pendingCtrlAt = Date.now();
     }
@@ -533,6 +599,21 @@ this.monoConsole = (function () {
                 if (typeof v === "number" && !isFinite(v)) return;
                 pending.patch[key] = v;
             }
+        });
+        if (!pendingAt) pendingAt = Date.now();
+        if (immediate) { flush(); pendingAt = 0; }
+    }
+
+    function patchSpeaker(changes, immediate) {
+        if (refreshing || !canEdit()) return;
+        let ids = targetIds();
+        if (!ids.length) return;
+        if (pendingSpeaker && (pendingSpeaker.ids.join(",") !== ids.join(",") || pendingSpeaker.stageId !== state.stageId)) flush();
+        if (!pendingSpeaker) pendingSpeaker = { stageId: state.stageId, ids: ids, patch: {} };
+        Object.keys(changes).forEach(function (key) {
+            let v = changes[key];
+            if (typeof v === "number" && !isFinite(v)) return;
+            pendingSpeaker.patch[key] = v;
         });
         if (!pendingAt) pendingAt = Date.now();
         if (immediate) { flush(); pendingAt = 0; }
@@ -759,9 +840,15 @@ this.monoConsole = (function () {
         return btn;
     }
 
-    function readControlValue(st, key) {
+    function readControlValue(st, key, f) {
         let raw;
-        if (key === "alpha") raw = isFinite(st.intensity) ? Math.round(st.intensity * 255) : DEFAULTS.alpha;
+        if (key === "speaker.gainPct") {
+            let sp = speakerStateOf(f);
+            raw = Math.round(sp.gain * 100);
+        } else if (key === "speaker.maxDistance") {
+            let sp = speakerStateOf(f);
+            raw = Math.round(sp.maxDistance);
+        } else if (key === "alpha") raw = isFinite(st.intensity) ? Math.round(st.intensity * 255) : DEFAULTS.alpha;
         else if (key.indexOf("effect.") === 0) raw = st.effect ? st.effect[key.substring(7)] : undefined;
         else raw = st[key];
         let num = Number(raw);
@@ -814,19 +901,20 @@ this.monoConsole = (function () {
         refreshing = true;
         syncRhythmPanes(activeRhythmMode());
         if (delaySlider) {
-            delaySlider.setDisabled(!canEditStage());
+            delaySlider.setDisabled(!canEditStage() || state.kind === "speaker");
             if (!delaySlider.isDragging() && !pendingDelay) {
-                let dVal = canEditStage() && isFinite(ctrl.groupDelay) ? ctrl.groupDelay : 0;
+                let dVal = canEditStage() && state.kind !== "speaker" && isFinite(ctrl.groupDelay) ? ctrl.groupDelay : 0;
                 delaySlider.setValue(dVal, false);
                 delayOut.setText(dVal + " tick");
             }
         }
         for (let i = 0; i < controls.length; i++) {
             let c = controls[i];
-            c.element.setDisabled(!canEdit() || !st);
-            if (!st) { c.label.setText("--"); continue; }
-            if (c.element.isDragging() || pending) continue;
-            let v = Math.max(c.min, Math.min(c.max, readControlValue(st, c.key)));
+            let isSpKey = c.key.indexOf("speaker.") === 0;
+            c.element.setDisabled(!canEdit() || (!st && !isSpKey) || !f);
+            if (!f || (!st && !isSpKey)) { c.label.setText("--"); continue; }
+            if (c.element.isDragging() || pending || pendingSpeaker) continue;
+            let v = Math.max(c.min, Math.min(c.max, readControlValue(st, c.key, f)));
             c.element.setValue(v, false);
             c.label.setText(c.format(v));
         }
@@ -838,6 +926,22 @@ this.monoConsole = (function () {
             let sw = swatches[i];
             let item = fixture(sw.id);
             if (!item) continue;
+            if (isSpeakerKind(item.kind)) {
+                let sp = speakerStateOf(item);
+                let col = sp.enabled ? speakerChannelColor(sp.channel) : 0x2c2c32;
+                let tag = sp.enabled ? speakerChannelShort(sp.channel) : "静";
+                if (sw.lastCol !== col) {
+                    sw.lastCol = col;
+                    sw.box.setBg(col);
+                }
+                if (sw.lastTag !== tag || sw.lastOn !== sp.enabled) {
+                    sw.lastTag = tag;
+                    sw.lastOn = sp.enabled;
+                    sw.stateLabel.setText(tag);
+                    sw.stateLabel.setColor(colorObj(sp.enabled ? C.ink : C.muted));
+                }
+                continue;
+            }
             let col = item.state.enabled ? (item.state.color & 0xffffff) : 0x2c2c32;
             if (sw.lastCol !== col) {
                 sw.lastCol = col;
@@ -859,13 +963,13 @@ this.monoConsole = (function () {
         let tabX = 24;
         KINDS.forEach(function (k) {
             let count = kindFixtures(k.id).length;
-            let w = 148;
+            let w = 136;
             button(body, k.label + "  " + count, tabX, 736, w, 32, function () { switchKind(k.id); }, {
                 bg: C.panel, activeBg: C.white, border: C.panel, activeBorder: C.whiteBorder,
-                textColor: C.secondary, activeText: C.darkInk, radius: 8, fontScale: 0.86, highlight: false,
+                textColor: C.secondary, activeText: C.darkInk, radius: 8, fontScale: 0.84, highlight: false,
                 active: function () { return !state.showConnection && state.kind === k.id; }
             });
-            tabX += w + 8;
+            tabX += w + 6;
         });
         let boundStage = currentStage();
         let stageChipLabel = boundStage ? ("舞台 · " + boundStage.name) : "未绑定舞台 · 去绑定";
@@ -895,11 +999,11 @@ this.monoConsole = (function () {
             sceneNameField.setText("");
         }, { bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.84, primary: true, enabled: canEditStage });
         button(body, "重置本类", 308, 688, 88, 32, function () {
-            if (!canEditStage()) return;
+            if (!canEditStage() || state.kind === "speaker") return;
             releaseHoldStrobe();
             flush();
             send("controller.resetType", { stageId: state.stageId, kind: state.kind }, "已重置");
-        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 8, fontScale: 0.82, enabled: canEditStage });
+        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 8, fontScale: 0.82, enabled: function () { return canEditStage() && state.kind !== "speaker"; } });
 
         let perScenePage = 4;
         let scenePages = Math.max(1, Math.ceil(scenesList.length / perScenePage));
@@ -952,7 +1056,7 @@ this.monoConsole = (function () {
             active: function () { return allSelected; },
             enabled: canEditStage
         });
-        text(body, list.length + " 盏", 240, 636, 60, 24, 0.82, C.muted, Align.right);
+        text(body, list.length + (state.kind === "speaker" ? " 台" : " 盏"), 240, 636, 60, 24, 0.82, C.muted, Align.right);
 
         let groupsMap = {};
         let groupNames = [];
@@ -985,7 +1089,8 @@ this.monoConsole = (function () {
 
         if (!rows.length) {
             if (connected()) {
-                text(sb.inner, hasBoundStage() ? "暂无灯具" : "未绑定舞台", 12, sb.height - 44, 244, 24, 0.86, C.muted);
+                let emptyLabel = state.kind === "speaker" ? "暂无音响" : "暂无灯具";
+                text(sb.inner, hasBoundStage() ? emptyLabel : "未绑定舞台", 12, sb.height - 44, 244, 24, 0.86, C.muted);
             }
         } else {
             rows.forEach(function (r) {
@@ -1027,7 +1132,9 @@ this.monoConsole = (function () {
                         textColor: C.ink, activeText: C.darkInk, radius: 5, fontScale: 0.80, highlight: false, checkmark: true,
                         active: function () { return checked; }
                     });
-                    let initCol = f.state.enabled ? (f.state.color & 0xffffff) : 0x2c2c32;
+                    let isSp = isSpeakerKind(f.kind);
+                    let sp = isSp ? speakerStateOf(f) : null;
+                    let initCol = isSp ? (sp.enabled ? speakerChannelColor(sp.channel) : 0x2c2c32) : (f.state.enabled ? (f.state.color & 0xffffff) : 0x2c2c32);
                     let swBox = D.box(initCol, C.hairline, 1, 4);
                     boxSurface(sb.inner, 32, curY + 12, 12, 12, swBox);
                     button(sb.inner, f.name, 50, curY + 4, 184, 28, function () {
@@ -1041,8 +1148,10 @@ this.monoConsole = (function () {
                         textColor: C.secondary, activeText: C.ink, radius: 6, fontScale: 0.82, align: Align.left, highlight: false,
                         active: function () { return focused; }
                     });
-                    let stLab = text(sb.inner, f.state.enabled ? "开" : "关", 238, curY + 8, 28, 20, 0.76, f.state.enabled ? C.ink : C.muted, Align.right);
-                    swatches.push({ id: f.id, box: swBox, stateLabel: stLab, lastCol: initCol, lastOn: f.state.enabled });
+                    let initOn = isSp ? sp.enabled : f.state.enabled;
+                    let initTag = isSp ? (sp.enabled ? speakerChannelShort(sp.channel) : "静") : (f.state.enabled ? "开" : "关");
+                    let stLab = text(sb.inner, initTag, 238, curY + 8, 28, 20, 0.76, initOn ? C.ink : C.muted, Align.right);
+                    swatches.push({ id: f.id, box: swBox, stateLabel: stLab, lastCol: initCol, lastOn: initOn, lastTag: initTag });
                 }
             });
         }
@@ -1098,6 +1207,11 @@ this.monoConsole = (function () {
         let current = batchMode ? fixture(t.selected[0]) : singleFixture;
         if (!current) return;
         let ids = targetIds();
+
+        if (state.kind === "speaker") {
+            buildSpeakerRightPanel(current, ids, batchMode);
+            return;
+        }
 
         if (batchMode) {
             text(body, "已选 " + ids.length + " 盏", 336, 636, 104, 24, 0.96, C.ink);
@@ -1606,6 +1720,134 @@ this.monoConsole = (function () {
             + snap.width + "x" + snap.height + "|" + (snap.locked ? 1 : 0);
     }
 
+    function buildSpeakerRightPanel(current, ids, batchMode) {
+        let sp = speakerStateOf(current);
+        if (batchMode) {
+            text(body, "已选 " + ids.length + " 台", 336, 636, 104, 24, 0.96, C.ink);
+            button(body, "开启", 448, 632, 68, 32, function () { patchSpeaker({ enabled: true }, true); }, {
+                bg: C.white, activeBg: C.white, border: C.whiteBorder, textColor: C.darkInk, activeText: C.darkInk, radius: 8, fontScale: 0.84, primary: true, enabled: canEdit
+            });
+            button(body, "静音", 522, 632, 68, 32, function () { patchSpeaker({ enabled: false }, true); }, {
+                bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.ink, radius: 8, fontScale: 0.84, enabled: canEdit
+            });
+            text(body, "分组", 620, 636, 36, 24, 0.82, C.secondary);
+            groupInputField = field(body, current.group || "", "组名，留空移出", 660, 632, 196, 32, 32);
+            button(body, "应用", 864, 632, 64, 32, function () {
+                send("fixture.setGroup", { stageId: state.stageId, ids: ids, group: String(groupInputField.getText()).trim() }, "");
+            }, { bg: C.raised, activeBg: C.white, border: C.strongBorder, textColor: C.ink, radius: 8, fontScale: 0.82, enabled: canEdit });
+        } else {
+            singleNameField = field(body, current.name, "音响名称", 336, 632, 176, 32, 64);
+            button(body, "改名", 518, 632, 52, 32, function () {
+                let n = String(singleNameField.getText()).trim();
+                if (n) send("fixture.rename", { stageId: state.stageId, id: current.id, name: n }, "");
+            }, { bg: C.raised, activeBg: C.white, border: C.hairline, radius: 8, fontScale: 0.82, enabled: canEdit });
+            text(body, "分组", 582, 636, 34, 24, 0.82, C.secondary);
+            singleGroupField = field(body, current.group || "", "组名", 620, 632, 128, 32, 32);
+            button(body, "应用", 754, 632, 52, 32, function () {
+                send("fixture.setGroup", { stageId: state.stageId, ids: [current.id], group: String(singleGroupField.getText()).trim() }, "");
+            }, { bg: C.raised, activeBg: C.white, border: C.hairline, radius: 8, fontScale: 0.82, enabled: canEdit });
+            text(body, speakerModelLabel(current.kind) + " (" + current.x + ", " + current.y + ", " + current.z + ")", 814, 636, 226, 24, 0.78, C.muted, Align.right);
+            button(body, "开启", 1052, 632, 112, 32, function () { patchSpeaker({ enabled: true }, true); }, {
+                bg: C.raised, activeBg: C.white, border: C.hairline, activeBorder: C.whiteBorder, textColor: C.ink, activeText: C.darkInk, radius: 8, fontScale: 0.84,
+                active: function () { let f = targetFixture(); return f ? speakerStateOf(f).enabled : false; },
+                enabled: canEdit
+            });
+            button(body, "静音", 1172, 632, 112, 32, function () { patchSpeaker({ enabled: false }, true); }, {
+                bg: C.raised, activeBg: C.off, border: C.hairline, activeBorder: C.off, textColor: C.ink, activeText: C.ink, radius: 8, fontScale: 0.84,
+                active: function () { let f = targetFixture(); return f ? !speakerStateOf(f).enabled : false; },
+                enabled: canEdit
+            });
+        }
+
+        let lx = 336, rx = 820, cw = 472;
+        let cardTop = 620;
+
+        let chH = 160, chY = cardTop - chH;
+        boxSurface(body, lx, chY, cw, chH, D_CARD);
+        text(body, "声道绑定", lx + 16, chY + chH - 28, 160, 20, 0.92, C.ink);
+        text(body, "当前：" + speakerChannelLabel(sp.channel), lx + 200, chY + chH - 28, cw - 216, 20, 0.82, C.secondary, Align.right);
+        makeSeg(body, [["左声道 (L)", "left"], ["二合一单声道 (M)", "mono"], ["右声道 (R)", "right"]],
+            lx + 16, chY + 84, cw - 32, 36,
+            function () { let f = targetFixture(); return f ? speakerStateOf(f).channel : "mono"; },
+            function (val) { patchSpeaker({ channel: val }, true); });
+        text(body, "每个音响独立播放所绑声道，经 OpenAL 3D 空间与朝向声锥传出", lx + 16, chY + 24, cw - 32, 40, 0.78, C.muted);
+
+        let acH = 212, acY = chY - 12 - acH;
+        boxSurface(body, lx, acY, cw, acH, D_CARD);
+        text(body, "声学参数", lx + 16, acY + acH - 28, 160, 20, 0.92, C.ink);
+        button(body, "恢复型号默认", lx + cw - 112, acY + acH - 30, 96, 24, function () {
+            patchSpeaker({ gain: 1.0, maxDistance: speakerDefaultRange(current.kind) }, true);
+        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 6, fontScale: 0.76, enabled: canEdit });
+        makeSlider(body, "独立增益", "speaker.gainPct", 0, 200, 5, lx + 16, acY + 122, cw - 32,
+            function (v) { return Math.round(v) + "%"; },
+            function (v) { patchSpeaker({ gain: Math.round(v) / 100.0 }, false); });
+        makeSlider(body, "最大听距", "speaker.maxDistance", 8, 192, 2, lx + 16, acY + 62, cw - 32,
+            function (v) { return Math.round(v) + " 格"; },
+            function (v) { patchSpeaker({ maxDistance: Math.round(v) }, false); });
+        text(body, "默认听距：长阵 96 格 · 落地线阵 72 格 · 短阵 64 格（支持温和前向声锥）", lx + 16, acY + 14, cw - 32, 24, 0.76, C.muted);
+
+        let scH = 572, scY = cardTop - scH;
+        boxSurface(body, rx, scY, cw, scH, D_CARD);
+        text(body, "VideoPlayer 屏幕绑定", rx + 16, scY + scH - 28, 240, 20, 0.92, C.ink);
+        button(body, "刷新列表", rx + cw - 92, scY + scH - 30, 76, 24, function () {
+            rebuild = true;
+        }, { bg: C.raised, activeBg: C.white, border: C.hairline, textColor: C.secondary, radius: 6, fontScale: 0.78 });
+
+        boxSurface(body, rx + 16, scY + scH - 72, cw - 32, 32, D_WELL);
+        let targetText = sp.videoTarget ? ("已绑定：" + sp.videoTarget) : "当前模式：自动跟随所在 VideoArea 主屏幕";
+        text(body, targetText, rx + 26, scY + scH - 66, cw - 52, 20, 0.80, sp.videoTarget ? C.ink : C.secondary);
+
+        button(body, "自动跟随当前区域屏幕", rx + 16, scY + scH - 114, cw - 32, 32, function () {
+            patchSpeaker({ videoTarget: "" }, true);
+        }, {
+            bg: C.panel, activeBg: C.white, border: C.strongBorder, activeBorder: C.whiteBorder,
+            textColor: C.ink, activeText: C.darkInk, radius: 8, fontScale: 0.82,
+            active: function () { let f = targetFixture(); return f ? !speakerStateOf(f).videoTarget : false; },
+            enabled: canEdit
+        });
+
+        let listX = rx + 16, listY = scY + 72, listW = cw - 32, listH = scH - 198;
+        boxSurface(body, listX, listY, listW, listH, D_WELL);
+        let vScreens = readVideoScreens();
+        lastVideoScreensKey = videoScreensKeyOf(vScreens);
+        if (!vScreens.length) {
+            text(body, "当前未检测到已加载的 VideoPlayer 屏幕", listX + 12, listY + Math.floor(listH / 2) - 12, listW - 24, 24, 0.82, C.muted, Align.center);
+        } else {
+            let rowH = 38;
+            let viewW = listW - 8, viewH = listH - 8;
+            let totalH = Math.max(viewH, vScreens.length * rowH + 8);
+            let ssb = scrollBox(body, listX + 4, listY + 4, viewW, viewH, totalH);
+            speakerScreenScrollPane = ssb.pane;
+            let curY = ssb.height - 4;
+            let btnW = viewW - 14;
+            vScreens.forEach(function (scr) {
+                curY -= rowH;
+                let sKey = String(scr.key || "");
+                let statusTag = scr.playing ? "播放中" : (scr.loaded ? "已加载" : "未加载");
+                let backendTag = scr.backend ? (" · " + String(scr.backend).toUpperCase()) : "";
+                button(ssb.inner, "  " + sKey, 2, curY + 4, btnW, 30, function () {
+                    patchSpeaker({ videoTarget: sKey }, true);
+                }, {
+                    bg: C.card, activeBg: C.white, border: C.hairline, activeBorder: C.whiteBorder,
+                    textColor: C.ink, activeText: C.darkInk, radius: 6, fontScale: 0.82, align: Align.left,
+                    active: function () { let f = targetFixture(); return f ? speakerStateOf(f).videoTarget === sKey : false; },
+                    enabled: canEdit
+                });
+                text(ssb.inner, statusTag + backendTag, btnW - 136, curY + 9, 128, 20, 0.74,
+                    scr.playing ? C.okHex : C.muted, Align.right);
+            });
+            ssb.pane.validate();
+            ssb.pane.updateVisualScroll();
+        }
+
+        text(body, "手动绑定 (区域/屏幕)", rx + 16, scY + 44, cw - 32, 18, 0.78, C.secondary);
+        speakerTargetField = field(body, sp.videoTarget || "", "例如：main_stage/led_main", rx + 16, scY + 12, cw - 116, 30, 128);
+        button(body, "绑定", rx + cw - 92, scY + 12, 76, 30, function () {
+            let raw = String(speakerTargetField.getText()).trim();
+            patchSpeaker({ videoTarget: raw }, true);
+        }, { bg: C.raised, activeBg: C.white, border: C.strongBorder, textColor: C.ink, radius: 6, fontScale: 0.82, enabled: canEdit });
+    }
+
     function currentViewSnapshot() {
         let t = tabStates[state.kind] || { selected: [], focusedId: null, collapsed: {} };
         let col = [];
@@ -1910,6 +2152,8 @@ this.monoConsole = (function () {
         listScrollPane = null;
         listScrollKind = "";
         stageScrollPane = null;
+        speakerScreenScrollPane = null;
+        speakerTargetField = null;
         followScrollPane = null;
         followDistLabels = [];
         followStatusLabel = null;
@@ -2047,7 +2291,7 @@ this.monoConsole = (function () {
     function update() {
         if (state.disposed) return;
         let now = Date.now();
-        if (pending && now - pendingAt >= 60) { flush(); pendingAt = 0; }
+        if ((pending || pendingSpeaker) && now - pendingAt >= 60) { flush(); pendingAt = 0; }
         if (pendingDelay && now - pendingCtrlAt >= 80) { flushCtrl(); }
         if (!state.visible) return;
 
@@ -2082,7 +2326,7 @@ this.monoConsole = (function () {
                 statusDotBox.setBg(ok ? C.ok : C.off);
                 if (!ok && lastStatus === "connected") {
                     releaseHoldStrobe();
-                    pending = null; pendingDelay = null; pendingCtrlAt = 0;
+                    pending = null; pendingSpeaker = null; pendingDelay = null; pendingCtrlAt = 0;
                     rhythmOverride = null;
                     followModeClearUntil = 0;
                     lastFollowKey = "";
@@ -2143,9 +2387,9 @@ this.monoConsole = (function () {
                     let ts = tabStates[kid];
                     ts.selected = ts.selected.filter(function (id) {
                         let f = fixture(id);
-                        return f && f.kind === kid && f.stageId === state.stageId;
+                        return f && matchesTabKind(f, kid) && f.stageId === state.stageId;
                     });
-                    if (ts.focusedId && (!fixture(ts.focusedId) || fixture(ts.focusedId).kind !== kid || fixture(ts.focusedId).stageId !== state.stageId)) {
+                    if (ts.focusedId && (!fixture(ts.focusedId) || !matchesTabKind(fixture(ts.focusedId), kid) || fixture(ts.focusedId).stageId !== state.stageId)) {
                         ts.focusedId = null;
                     }
                 }
@@ -2159,7 +2403,11 @@ this.monoConsole = (function () {
                 rebuild = true;
             }
             let structure = JSON.stringify([
-                stageFixtures().map(function (f) { return [f.id, f.name, f.kind, f.group || "", !!f.vertical, f.stageId || ""]; }),
+                stageFixtures().map(function (f) {
+                    let spTarget = f.speaker ? (f.speaker.videoTarget || "") : "";
+                    let spCh = f.speaker ? (f.speaker.channel || "") : "";
+                    return [f.id, f.name, f.kind, f.group || "", !!f.vertical, f.stageId || "", spTarget, spCh];
+                }),
                 stageScenes().map(function (s) { return [s.id, s.name, s.stageId || ""]; })
             ]);
             if (structure !== lastStructure) {
@@ -2222,6 +2470,14 @@ this.monoConsole = (function () {
         if (now >= nextRenderStatus) {
             nextRenderStatus = now + 500;
             renderLabel.setText(String(monoBridge.renderStatus()));
+            if (state.kind === "speaker" && !state.showConnection && !isTypingTextField()) {
+                let nextScreensKey = videoScreensKeyOf(readVideoScreens());
+                if (nextScreensKey !== lastVideoScreensKey) {
+                    lastVideoScreensKey = nextScreensKey;
+                    saveScrolls();
+                    rebuild = true;
+                }
+            }
             let reqIds = Object.keys(requests);
             for (let i = 0; i < reqIds.length; i++) {
                 let id = reqIds[i];
@@ -2283,6 +2539,8 @@ this.monoConsole = (function () {
         controls = [];
         swatches = [];
         colorWheels = [];
+        speakerScreenScrollPane = null;
+        speakerTargetField = null;
         followScrollPane = null;
         followDistLabels = [];
         followStatusLabel = null;

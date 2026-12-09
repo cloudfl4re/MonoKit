@@ -1,7 +1,13 @@
 package dev.cloudfl4re.monokit.client;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.cloudfl4re.monokit.client.audio.ClientSpeaker;
+import dev.cloudfl4re.monokit.client.audio.ClientSpeakers;
+import dev.cloudfl4re.monokit.client.audio.VideoPlayerAudioBridge;
 import dev.cloudfl4re.monokit.model.FixtureKind;
+import dev.cloudfl4re.monokit.model.SpeakerChannel;
+import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.network.BridgePayload;
 import dev.cloudfl4re.monokit.network.SessionPayload;
 import dev.cloudfl4re.monokit.network.ViewerSyncPayload;
@@ -19,7 +25,9 @@ import net.neoforged.neoforge.network.payload.MinecraftRegisterPayload;
 
 public final class ClientBridge {
     private static final HashMap<UUID,ClientFixture> staged=new HashMap<>();
+    private static final HashMap<UUID,ClientSpeaker> stagedSpeakers=new HashMap<>();
     private static long generation=-1;
+    private static long speakerGeneration=-1;
     private static boolean directoryReady;
     private static int syncDelay;
     private static volatile Runnable consoleToggle;
@@ -77,6 +85,9 @@ public final class ClientBridge {
         if (!directoryReady) return Component.translatable("message.monokit.wait_fixtures").getString();
         return Component.translatable("message.monokit.render_online", udp.states().size(), ClientFixtures.all().size()).getString();
     }
+    public static String videoScreensJson() {
+        return VideoPlayerAudioBridge.activeScreensJson();
+    }
     public static void accept(String text){
         var json=JsonParser.parseString(text).getAsJsonObject();
         switch(json.get("type").getAsString()){
@@ -127,14 +138,67 @@ public final class ClientBridge {
                 var stagedFixture = staged.get(id);
                 if (stagedFixture != null) staged.put(id, stagedFixture.withFollowTarget(target));
             }
+            case "speakers" -> {
+                long batch = json.get("generation").getAsLong();
+                if (json.get("reset").getAsBoolean()) {
+                    speakerGeneration = batch;
+                    stagedSpeakers.clear();
+                }
+                if (batch != speakerGeneration) return;
+                for (var element : json.getAsJsonArray("entries")) {
+                    ClientSpeaker sp = parseSpeaker(element.getAsJsonObject());
+                    if (sp != null) stagedSpeakers.put(sp.id(), sp);
+                    if (stagedSpeakers.size() > 4096) {
+                        stagedSpeakers.clear();
+                        speakerGeneration = -1;
+                        return;
+                    }
+                }
+                if (json.get("last").getAsBoolean()) {
+                    ClientSpeakers.replace(stagedSpeakers);
+                }
+            }
+            case "speaker" -> {
+                ClientSpeaker sp = parseSpeaker(json);
+                if (sp != null) {
+                    ClientSpeakers.upsert(sp);
+                    stagedSpeakers.put(sp.id(), sp);
+                }
+            }
             default -> { }
+        }
+    }
+    private static ClientSpeaker parseSpeaker(JsonObject f) {
+        try {
+            UUID id = UUID.fromString(f.get("id").getAsString());
+            FixtureKind kind = FixtureKind.valueOf(f.get("kind").getAsString().toUpperCase(java.util.Locale.ROOT));
+            if (!kind.isSpeaker()) return null;
+            String name = f.has("name") && !f.get("name").isJsonNull() ? f.get("name").getAsString() : "";
+            String facing = f.has("facing") && !f.get("facing").isJsonNull() ? f.get("facing").getAsString() : "north";
+            String mount = f.has("mount") && !f.get("mount").isJsonNull() ? f.get("mount").getAsString() : "floor";
+            String stageId = f.has("stageId") && !f.get("stageId").isJsonNull() ? f.get("stageId").getAsString() : "";
+            BlockPos pos = new BlockPos(f.get("x").getAsInt(), f.get("y").getAsInt(), f.get("z").getAsInt());
+            boolean enabled = !f.has("enabled") || f.get("enabled").getAsBoolean();
+            SpeakerChannel channel = SpeakerChannel.parse(f.has("channel") && !f.get("channel").isJsonNull() ? f.get("channel").getAsString() : "mono");
+            double gain = f.has("gain") && f.get("gain").isJsonPrimitive() ? f.get("gain").getAsDouble() : 1.0;
+            double maxDist = f.has("maxDistance") && f.get("maxDistance").isJsonPrimitive()
+                    ? f.get("maxDistance").getAsDouble()
+                    : SpeakerState.defaultMaxDistance(kind);
+            String videoTarget = f.has("videoTarget") && !f.get("videoTarget").isJsonNull() ? f.get("videoTarget").getAsString() : "";
+            long rev = f.has("revision") && f.get("revision").isJsonPrimitive() ? f.get("revision").getAsLong() : 0L;
+            return new ClientSpeaker(id, name, pos, kind, facing, mount, stageId, enabled, channel, gain, maxDist, videoTarget, rev);
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
     public static void clearDirectory(){
         ClientFixtures.clear();
+        ClientSpeakers.clear();
         ClientConnection.subscribe(Set.of());
         staged.clear();
+        stagedSpeakers.clear();
         generation = -1;
+        speakerGeneration = -1;
         directoryReady = false;
         syncDelay = 0;
     }

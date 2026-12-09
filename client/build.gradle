@@ -3,6 +3,7 @@ base.archivesName = 'MonoKit'
 sourceSets.main.java.srcDir(rootProject.file('src/items/java'))
 dependencies {
     compileOnly files(rootProject.file('lib/api/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar'))
+    compileOnly files(rootProject.file('lib/api/VideoPlayer-NeoForge-1.21.1-2.0.4.jar'))
 }
 neoForge {
     version = project.neo_version

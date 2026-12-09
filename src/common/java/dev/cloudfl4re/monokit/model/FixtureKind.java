@@ -47,6 +47,7 @@ public enum FixtureKind {
         };
     }
     public boolean emitsLight() { return !isTruss() && !isSpeaker(); }
+    public boolean isControllable() { return emitsLight() || isSpeaker(); }
     public boolean hasBlockItem() { return this != TRUSS_VERTICAL; }
     public boolean emitsBeam() { return this == PROFILE || this == FOLLOW || this == LASER; }
     public boolean isSpotlight() { return this == PROFILE || this == FOLLOW; }

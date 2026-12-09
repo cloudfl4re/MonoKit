@@ -107,6 +107,18 @@ public final class FixtureListener implements Listener {
             if (record == null) return;
             event.setCancelled(true);
             if (!canBuild(player)) return;
+            if (record.type().isSpeaker()) {
+                if (player.isSneaking()) {
+                    var next = runtime.fixtures().toggleSpeakerEnabled(record.id);
+                    runtime.changed();
+                    runtime.message(player, next.enabled() ? "speaker_enabled" : "speaker_muted", record.name);
+                } else {
+                    var next = runtime.fixtures().cycleSpeakerChannel(record.id);
+                    runtime.changed();
+                    runtime.message(player, "speaker_channel_" + next.channel().serialized(), record.name);
+                }
+                return;
+            }
             if (!record.type().supportsMount()) {
                 runtime.message(player, "orientation_unsupported");
                 return;
@@ -249,7 +261,7 @@ public final class FixtureListener implements Listener {
 
     private void handleStageBinder(Player player, ItemStack item, FixtureRecord record) {
         if (!canBuild(player)) return;
-        if (!record.type().emitsLight()) {
+        if (!record.type().isControllable()) {
             runtime.message(player, "stage_bind_unsupported");
             return;
         }
@@ -261,7 +273,7 @@ public final class FixtureListener implements Listener {
                 Stage prevStage = runtime.stages().find(prevId);
                 String prevName = prevStage != null ? prevStage.name() : prevId;
                 runtime.changed();
-                runtime.message(player, "stage_unbound", record.name, prevName);
+                runtime.message(player, record.type().isSpeaker() ? "stage_unbound_speaker" : "stage_unbound", record.name, prevName);
             }
             return;
         }

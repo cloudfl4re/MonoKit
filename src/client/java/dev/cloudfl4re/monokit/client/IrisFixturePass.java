@@ -3,6 +3,7 @@ package dev.cloudfl4re.monokit.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
+import dev.cloudfl4re.monokit.client.audio.SpeakerOverlayRenderer;
 import dev.cloudfl4re.monokit.client.model.PixelModelRenderer;
 import dev.cloudfl4re.monokit.client.model.PixelModels;
 import dev.cloudfl4re.monokit.items.FixturePlacement;
@@ -76,6 +77,7 @@ public final class IrisFixturePass {
             PanelWashRenderer.render(event);
             PanelHaloRenderer.render(event);
             GlareRenderer.render(event);
+            SpeakerOverlayRenderer.render(event);
         } finally {
             view.popMatrix();
             RenderSystem.applyModelViewMatrix();

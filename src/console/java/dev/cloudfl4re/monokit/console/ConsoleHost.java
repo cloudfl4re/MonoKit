@@ -1309,6 +1309,7 @@ public final class ConsoleHost {
         public int maxInstances() { return MAX_INSTANCES; }
         public int layoutVersion() { return ConsoleHost.layoutVersion(); }
         public String summaryJson() { return ConsoleHost.summaryJson(); }
+        public String videoScreensJson() { return ClientBridgeHook.videoScreensJson(); }
         public int worldSlot(int selfId) { return ConsoleHost.worldSlot(selfId); }
         public void beforeScreenMount(int selfId) { ConsoleHost.beforeScreenMount(selfId); }
         public void syncState(int selfId, String host, boolean visible) {

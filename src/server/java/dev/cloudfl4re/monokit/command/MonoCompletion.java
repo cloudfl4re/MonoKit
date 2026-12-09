@@ -12,8 +12,16 @@ public final class MonoCompletion implements TabCompleter {
         if(!sender.hasPermission("monokit.admin"))return List.of();
         List<String> values=List.of();
         String sub=args.length>0?args[0].toLowerCase(Locale.ROOT):"";
-        if(args.length==1)values=List.of("status","reload","give","place","console");
+        if(args.length==1)values=List.of("status","reload","give","place","console","speaker");
         else if(args.length==2&&sub.equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
+        else if(args.length==2&&sub.equals("speaker"))values=List.of("info","channel","toggle","bind","gain","range");
+        else if(args.length==3&&sub.equals("speaker")){
+            String act=args[1].toLowerCase(Locale.ROOT);
+            if(act.equals("channel"))values=List.of("left","right","mono");
+            else if(act.equals("bind"))values=List.of("auto");
+            else if(act.equals("gain"))values=List.of("50","100","150","200");
+            else if(act.equals("range"))values=List.of("32","64","72","96","128");
+        }
         else if(args.length==2&&sub.equals("give")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker","wrench");}
         else if(args.length==2&&sub.equals("place")){values=List.of("profile","follow","laser","q7","line","truss_1","truss_2","truss_3","truss","truss_corner","short_speaker","long_speaker","stack_speaker");}
         else if(args.length==3&&sub.equals("give"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();

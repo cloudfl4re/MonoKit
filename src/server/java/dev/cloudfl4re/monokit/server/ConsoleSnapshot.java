@@ -22,7 +22,7 @@ public final class ConsoleSnapshot {
         result.addProperty("webStatus", webStatus);
         result.addProperty("udpPort", udpPort);
         var values = new JsonArray();
-        fixtures.all().forEach(fixture -> {
+        fixtures.controllable().forEach(fixture -> {
             var value = gson.toJsonTree(fixture).getAsJsonObject();
             value.addProperty("stageId", fixture.stageId == null ? "" : fixture.stageId);
             value.addProperty("loaded", fixture.loaded);
@@ -30,6 +30,17 @@ public final class ConsoleSnapshot {
             value.addProperty("holdStrobe", fixture.holdStrobe);
             value.addProperty("followActive", fixture.followActive);
             value.addProperty("followSuppressed", fixture.followSuppressed);
+            if (fixture.type().isSpeaker()) {
+                var sp = fixture.speakerState();
+                var spJson = new JsonObject();
+                spJson.addProperty("enabled", sp.enabled());
+                spJson.addProperty("channel", sp.channel().serialized());
+                spJson.addProperty("gain", sp.gain());
+                spJson.addProperty("maxDistance", sp.maxDistance());
+                spJson.addProperty("videoTarget", sp.videoTarget());
+                spJson.addProperty("revision", sp.revision());
+                value.add("speaker", spJson);
+            }
             values.add(value);
         });
         result.add("fixtures", values);

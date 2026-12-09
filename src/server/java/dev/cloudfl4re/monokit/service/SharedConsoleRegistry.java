@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class SharedConsoleRegistry {
@@ -358,7 +359,7 @@ public final class SharedConsoleRegistry {
         boolean locked = data.has("locked") && data.get("locked").isJsonPrimitive() && data.get("locked").getAsBoolean();
         boolean remembered = forceRemembered || !data.has("remembered")
                 || (data.get("remembered").isJsonPrimitive() && data.get("remembered").getAsBoolean());
-        String kind = FixtureManager.normalizeKind(data.has("kind") && data.get("kind").isJsonPrimitive()
+        String kind = normalizeConsoleKind(data.has("kind") && data.get("kind").isJsonPrimitive()
                 ? data.get("kind").getAsString() : "profile");
         String ownerName = sanitizeOwnerName(getString(data, "ownerName", getString(data, "updatedByName", "Operator")));
         String updatedByName = sanitizeOwnerName(getString(data, "updatedByName", ownerName));
@@ -443,7 +444,7 @@ public final class SharedConsoleRegistry {
     private static boolean applyViewFields(SharedConsole target, JsonObject data) {
         boolean changed = false;
         if (data.has("kind") && data.get("kind").isJsonPrimitive()) {
-            String nextKind = FixtureManager.normalizeKind(data.get("kind").getAsString());
+            String nextKind = normalizeConsoleKind(data.get("kind").getAsString());
             if (!nextKind.equals(target.kind)) {
                 target.kind = nextKind;
                 changed = true;
@@ -508,6 +509,13 @@ public final class SharedConsoleRegistry {
             }
         }
         return changed;
+    }
+
+    private static String normalizeConsoleKind(String kind) {
+        if (kind == null) throw new IllegalArgumentException("invalid");
+        String key = kind.trim().toLowerCase(Locale.ROOT);
+        if ("speaker".equals(key)) return key;
+        return FixtureManager.normalizeKind(key);
     }
 
     private static long clampClientTimestamp(long raw, long serverNow) {

@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.cloudfl4re.monokit.config.ServerSettings;
 import dev.cloudfl4re.monokit.model.FixtureKind;
+import dev.cloudfl4re.monokit.model.FixtureRecord;
+import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.network.PluginWire;
 import dev.cloudfl4re.monokit.network.RenderUpdate;
 import dev.cloudfl4re.monokit.network.UdpServer;
@@ -40,6 +42,8 @@ public final class SubscriptionManager {
         if (directory) {
             viewer.directory = null;
             viewer.sentFollow.clear();
+            viewer.speakerDirectory = null;
+            viewer.sentSpeakerRevision.clear();
         }
         sendSession(player, viewer.session, settings);
     }
@@ -156,6 +160,7 @@ public final class SubscriptionManager {
                 }
             }
             viewer.session.updates=visible.stream().map(f -> new RenderUpdate(f.id,fixtures.renderState(f))).toList();
+            syncSpeakers(player, viewer, dimension, position, Math.max(range, 192));
         }
         if (!externalViewers.isEmpty()) {
             pruneExpiredExternal(System.currentTimeMillis());
@@ -164,6 +169,64 @@ public final class SubscriptionManager {
             }
         }
     }
+    private void syncSpeakers(Player player, Viewer viewer, String dimension, org.bukkit.Location position, int speakerRange) {
+        double maxDistSq = (double) speakerRange * speakerRange;
+        var visible = fixtures.allSpeakers().stream().filter(f -> f.loaded && f.dimension.equals(dimension)
+                && square(f.x + .5 - position.getX()) + square(f.y + .5 - position.getY()) + square(f.z + .5 - position.getZ()) <= maxDistSq).toList();
+        var ids = visible.stream().map(f -> f.id).toList();
+        if (!ids.equals(viewer.speakerDirectory)) {
+            viewer.sentSpeakerRevision.clear();
+            long batch = ++generation;
+            for (int offset = 0; offset < Math.max(1, visible.size()); offset += 24) {
+                var message = new JsonObject();
+                message.addProperty("type", "speakers");
+                message.addProperty("generation", batch);
+                message.addProperty("reset", offset == 0);
+                message.addProperty("last", offset + 24 >= visible.size());
+                var entries = new JsonArray();
+                for (int i = offset; i < Math.min(offset + 24, visible.size()); i++) {
+                    var f = visible.get(i);
+                    entries.add(encodeSpeakerEntry(f));
+                    viewer.sentSpeakerRevision.put(f.id, f.speakerState().revision());
+                }
+                message.add("entries", entries);
+                send(player, message);
+            }
+            viewer.speakerDirectory = ids;
+            return;
+        }
+        for (var f : visible) {
+            long rev = f.speakerState().revision();
+            if (rev != viewer.sentSpeakerRevision.getOrDefault(f.id, -1L)) {
+                var message = encodeSpeakerEntry(f);
+                message.addProperty("type", "speaker");
+                send(player, message);
+                viewer.sentSpeakerRevision.put(f.id, rev);
+            }
+        }
+    }
+
+    private static JsonObject encodeSpeakerEntry(FixtureRecord f) {
+        SpeakerState sp = f.speakerState();
+        var value = new JsonObject();
+        value.addProperty("id", f.id.toString());
+        value.addProperty("name", f.name == null ? "" : f.name);
+        value.addProperty("kind", f.kind);
+        value.addProperty("facing", f.facing);
+        value.addProperty("mount", f.mount == null ? "floor" : f.mount);
+        value.addProperty("stageId", f.stageId == null ? "" : f.stageId);
+        value.addProperty("x", f.x);
+        value.addProperty("y", f.y);
+        value.addProperty("z", f.z);
+        value.addProperty("enabled", sp.enabled());
+        value.addProperty("channel", sp.channel().serialized());
+        value.addProperty("gain", sp.gain());
+        value.addProperty("maxDistance", sp.maxDistance());
+        value.addProperty("videoTarget", sp.videoTarget());
+        value.addProperty("revision", sp.revision());
+        return value;
+    }
+
     private static double square(double value){return value*value;}
     private void send(Player player,JsonObject value){player.sendPluginMessage(plugin,PluginWire.CHANNEL,PluginWire.encode(value.toString()));}
     public void clear(){
@@ -178,6 +241,8 @@ public final class SubscriptionManager {
         final UdpSession session;
         List<UUID> directory;
         final HashMap<UUID, String> sentFollow = new HashMap<>();
+        List<UUID> speakerDirectory;
+        final HashMap<UUID, Long> sentSpeakerRevision = new HashMap<>();
         long lastSync;
 
         Viewer(UdpSession session) { this.session = session; }

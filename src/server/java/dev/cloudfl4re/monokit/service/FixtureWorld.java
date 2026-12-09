@@ -127,7 +127,24 @@ public final class FixtureWorld implements AutoCloseable {
         var kind = items.blockKind(block.getType());
         if (kind == null) return null;
         var props = parseBlockProperties(block);
-        if (kind.isStraightTruss() || kind.isSpeaker()) {
+        if (kind.isSpeaker()) {
+            int part = 0;
+            try {
+                part = Integer.parseInt(props.getOrDefault("part", "0"));
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+            if (part > 0) {
+                boolean ceiling = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(props.get("mount"));
+                int dy = ceiling ? part : -part;
+                block = block.getRelative(0, dy, 0);
+                var originExisting = at(block);
+                if (originExisting != null) return originExisting;
+                if (items.blockKind(block.getType()) != kind) return null;
+                props = parseBlockProperties(block);
+                if (!"0".equals(props.getOrDefault("part", "0"))) return null;
+            }
+        } else if (kind.isStraightTruss()) {
             if (!"0".equals(props.getOrDefault("part", "0"))) return null;
         }
         FixtureKind effectiveKind = kind == FixtureKind.TRUSS_VERTICAL ? FixtureKind.TRUSS : kind;

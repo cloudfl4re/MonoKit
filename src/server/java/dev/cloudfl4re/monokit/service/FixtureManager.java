@@ -4,6 +4,7 @@ import dev.cloudfl4re.monokit.model.ControllerState;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
 import dev.cloudfl4re.monokit.model.LightingState;
+import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -63,6 +64,12 @@ public final class FixtureManager {
             record.followLength = 0;
             record.followRevision = 0;
             record.lastBroadcastFollowTarget = null;
+            if (record.type().isSpeaker()) {
+                record.setSpeaker(record.speaker);
+                revision = Math.max(revision, record.speakerState().revision());
+            } else {
+                record.speaker = null;
+            }
             fixtures.put(record.id, record);
             revision = Math.max(revision, record.state.revision());
         }
@@ -76,6 +83,9 @@ public final class FixtureManager {
         for (var record : fixtures.values()) {
             var norm = record.state.normalized(record.type());
             record.setState(norm.withEffect(norm.effect().restart(start), ++revision));
+            if (record.type().isSpeaker()) {
+                record.setSpeaker(record.speakerState().revised(++revision));
+            }
         }
         reassignSequences(false);
         pruneControllers();
@@ -85,7 +95,11 @@ public final class FixtureManager {
 
     public List<FixtureRecord> placements() { return document.fixtures; }
     public Collection<FixtureRecord> all() { return fixtures.values().stream().filter(this::emitsLight).toList(); }
+    public Collection<FixtureRecord> allSpeakers() { return fixtures.values().stream().filter(this::isSpeaker).toList(); }
+    public Collection<FixtureRecord> controllable() { return fixtures.values().stream().filter(this::isControllable).toList(); }
     public boolean emitsLight(FixtureRecord record) { return record.type().emitsLight(); }
+    public boolean isSpeaker(FixtureRecord record) { return record.type().isSpeaker(); }
+    public boolean isControllable(FixtureRecord record) { return record.type().isControllable(); }
 
     public ControllerState controller(String kind) {
         String key = normalizeKind(kind);
@@ -154,39 +168,47 @@ public final class FixtureManager {
         if (stageId == null || stageId.isEmpty()) return 0;
         int count = 0;
         for (var f : fixtures.values()) {
-            if (emitsLight(f) && stageId.equals(f.stageId)) count++;
+            if (isControllable(f) && stageId.equals(f.stageId)) count++;
         }
         return count;
     }
 
     public BindOutcome bindStage(UUID fixtureId, String stageId) {
-        var record = require(fixtureId);
+        var record = requireControllable(fixtureId);
         if (stageId == null || stageId.isEmpty()) throw new IllegalArgumentException("invalid");
         String prev = record.stageId == null ? "" : record.stageId;
         if (stageId.equals(prev)) {
             return new BindOutcome(BindStatus.ALREADY_BOUND, prev);
         }
         record.stageId = stageId;
-        pruneControllers();
-        reassignSequences(true);
-        recomputeFlow(true);
-        record.setState(record.state.revised(++revision));
+        if (emitsLight(record)) {
+            pruneControllers();
+            reassignSequences(true);
+            recomputeFlow(true);
+            record.setState(record.state.revised(++revision));
+        } else if (isSpeaker(record)) {
+            record.setSpeaker(record.speakerState().revised(++revision));
+        }
         sync();
         return new BindOutcome(prev.isEmpty() ? BindStatus.BOUND : BindStatus.TRANSFERRED, prev);
     }
 
     public String unbindFixture(UUID fixtureId) {
-        var record = require(fixtureId);
+        var record = requireControllable(fixtureId);
         String prev = record.stageId == null ? "" : record.stageId;
         if (prev.isEmpty()) return "";
         record.stageId = "";
-        holdStrobeHolders.remove(record.id);
-        record.holdStrobe = false;
-        record.instantSwitch = true;
-        record.setState(record.state.withEnabled(false, ++revision));
-        pruneControllers();
-        reassignSequences(true);
-        recomputeFlow(true);
+        if (emitsLight(record)) {
+            holdStrobeHolders.remove(record.id);
+            record.holdStrobe = false;
+            record.instantSwitch = true;
+            record.setState(record.state.withEnabled(false, ++revision));
+            pruneControllers();
+            reassignSequences(true);
+            recomputeFlow(true);
+        } else if (isSpeaker(record)) {
+            record.setSpeaker(record.speakerState().revised(++revision));
+        }
         sync();
         return prev;
     }
@@ -197,10 +219,14 @@ public final class FixtureManager {
         for (var record : fixtures.values()) {
             if (stageId.equals(record.stageId)) {
                 record.stageId = "";
-                holdStrobeHolders.remove(record.id);
-                record.holdStrobe = false;
-                record.instantSwitch = true;
-                record.setState(record.state.withEnabled(false, ++revision));
+                if (emitsLight(record)) {
+                    holdStrobeHolders.remove(record.id);
+                    record.holdStrobe = false;
+                    record.instantSwitch = true;
+                    record.setState(record.state.withEnabled(false, ++revision));
+                } else if (isSpeaker(record)) {
+                    record.setSpeaker(record.speakerState().revised(++revision));
+                }
                 count++;
             }
         }
@@ -438,6 +464,9 @@ public final class FixtureManager {
         record.slot = kind == FixtureKind.LINE && ("top".equals(slot) || "middle".equals(slot)) ? slot : "bottom";
         long now = System.currentTimeMillis();
         record.setState(record.state.withEffect(record.state.effect().restart(now), ++revision));
+        if (kind.isSpeaker()) {
+            record.setSpeaker(record.speakerState().revised(++revision));
+        }
         fixtures.put(record.id, record);
         reassignSequences(true);
         recomputeFlow(true);
@@ -455,6 +484,53 @@ public final class FixtureManager {
         var record = fixtures.get(id);
         if (record == null || !emitsLight(record)) throw new IllegalArgumentException("not_found");
         return record;
+    }
+
+    public FixtureRecord requireSpeaker(UUID id) {
+        var record = fixtures.get(id);
+        if (record == null || !isSpeaker(record)) throw new IllegalArgumentException("not_found");
+        return record;
+    }
+
+    public FixtureRecord requireControllable(UUID id) {
+        var record = fixtures.get(id);
+        if (record == null || !isControllable(record)) throw new IllegalArgumentException("not_found");
+        return record;
+    }
+
+    public SpeakerState setSpeaker(UUID id, SpeakerState next) {
+        var record = requireSpeaker(id);
+        record.setSpeaker(next.revised(++revision));
+        return record.speakerState();
+    }
+
+    public void setSpeakerBatch(Map<UUID, SpeakerState> updates) {
+        if (updates == null || updates.isEmpty()) return;
+        for (var entry : updates.entrySet()) {
+            var record = requireSpeaker(entry.getKey());
+            record.setSpeaker(entry.getValue().revised(++revision));
+        }
+    }
+
+    public SpeakerState cycleSpeakerChannel(UUID id) {
+        var record = requireSpeaker(id);
+        var current = record.speakerState();
+        record.setSpeaker(current.withChannel(current.channel().next(), ++revision));
+        return record.speakerState();
+    }
+
+    public SpeakerState toggleSpeakerEnabled(UUID id) {
+        var record = requireSpeaker(id);
+        var current = record.speakerState();
+        record.setSpeaker(current.withEnabled(!current.enabled(), ++revision));
+        return record.speakerState();
+    }
+
+    public void touchSpeaker(UUID id) {
+        var record = fixtures.get(id);
+        if (record != null && isSpeaker(record)) {
+            record.setSpeaker(record.speakerState().revised(++revision));
+        }
     }
 
     public boolean contains(UUID id) { var f = fixtures.get(id); return f != null && emitsLight(f); }
@@ -480,12 +556,13 @@ public final class FixtureManager {
     }
 
     public void setGroup(UUID id, String group) {
-        var record = require(id);
+        var record = requireControllable(id);
         String trimmed = group == null ? "" : group.trim();
         if (trimmed.length() > 32) throw new IllegalArgumentException("invalid");
         if (!Objects.equals(record.group, trimmed)) {
             record.group = trimmed;
-            recomputeFlow(true);
+            if (emitsLight(record)) recomputeFlow(true);
+            else if (isSpeaker(record)) record.setSpeaker(record.speakerState().revised(++revision));
         }
     }
 
@@ -493,15 +570,16 @@ public final class FixtureManager {
         String trimmed = group == null ? "" : group.trim();
         if (trimmed.length() > 32) throw new IllegalArgumentException("invalid");
         var targets = new ArrayList<FixtureRecord>(ids.size());
-        for (var id : ids) targets.add(require(id));
-        boolean changed = false;
+        for (var id : ids) targets.add(requireControllable(id));
+        boolean lightChanged = false;
         for (var record : targets) {
             if (!Objects.equals(record.group, trimmed)) {
                 record.group = trimmed;
-                changed = true;
+                if (emitsLight(record)) lightChanged = true;
+                else if (isSpeaker(record)) record.setSpeaker(record.speakerState().revised(++revision));
             }
         }
-        if (changed) recomputeFlow(true);
+        if (lightChanged) recomputeFlow(true);
     }
 
     public void remove(UUID id) {

@@ -21,6 +21,13 @@ final class ClientBridgeHook {
         return "";
     }
 
+    static String videoScreensJson() {
+        if (ModList.get().isLoaded(CORE_MOD_ID)) {
+            return BridgeImpl.videoScreensJson();
+        }
+        return "[]";
+    }
+
     private static final class BridgeImpl {
         private static void install() {
             ClientBridge.attachConsole(ConsoleHost::toggle, ConsoleHost::endpoint, ConsoleHost::close, ConsoleHost::credentials);
@@ -28,6 +35,10 @@ final class ClientBridgeHook {
 
         private static String renderStatus() {
             return ClientBridge.renderStatus();
+        }
+
+        private static String videoScreensJson() {
+            return ClientBridge.videoScreensJson();
         }
     }
 }

@@ -10,7 +10,8 @@ public final class MonoCommand implements CommandExecutor {
     private final GiveCommand give;
     private final PlaceCommand place;
     private final ConsoleCommand console;
-    public MonoCommand(ServerRuntime runtime){this.runtime=runtime;give=new GiveCommand(runtime);place=new PlaceCommand(runtime);console=new ConsoleCommand(runtime);}
+    private final SpeakerCommand speaker;
+    public MonoCommand(ServerRuntime runtime){this.runtime=runtime;give=new GiveCommand(runtime);place=new PlaceCommand(runtime);console=new ConsoleCommand(runtime);speaker=new SpeakerCommand(runtime);}
     @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] args){
         if(!CommandAccess.allowed(sender,runtime))return true;
         try{
@@ -20,6 +21,7 @@ public final class MonoCommand implements CommandExecutor {
                 case "give" -> give.execute(sender,args);
                 case "place" -> place.execute(sender,args);
                 case "console" -> console.execute(sender,args);
+                case "speaker" -> speaker.execute(sender,args);
                 default -> runtime.message(sender,"usage");
             }
         }catch(IllegalArgumentException exception){

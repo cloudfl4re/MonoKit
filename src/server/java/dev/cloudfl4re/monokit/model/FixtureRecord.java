@@ -17,6 +17,7 @@ public final class FixtureRecord {
     public String mount = "floor";
     public String slot = "bottom";
     public LightingState state;
+    public SpeakerState speaker;
     public boolean entityPlacement;
     public transient boolean loaded;
     public transient boolean holdStrobe;
@@ -46,11 +47,30 @@ public final class FixtureRecord {
         this.slot = "bottom";
         this.entityPlacement = false;
         setState(kind.defaults());
+        if (kind.isSpeaker()) {
+            setSpeaker(SpeakerState.defaults(kind));
+        }
     }
 
     public FixtureKind type() { return FixtureKind.valueOf(kind.toUpperCase(java.util.Locale.ROOT)); }
 
     public void setState(LightingState value) {
         state = value.normalized(type());
+    }
+
+    public SpeakerState speakerState() {
+        var t = type();
+        if (!t.isSpeaker()) return null;
+        if (speaker == null) speaker = SpeakerState.defaults(t);
+        return speaker;
+    }
+
+    public void setSpeaker(SpeakerState value) {
+        var t = type();
+        if (!t.isSpeaker()) {
+            speaker = null;
+            return;
+        }
+        speaker = (value == null ? SpeakerState.defaults(t) : value).normalized(t);
     }
 }
