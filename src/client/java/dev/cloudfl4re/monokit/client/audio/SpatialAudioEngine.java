@@ -139,6 +139,11 @@ public final class SpatialAudioEngine {
         speakerResolver = resolver == null ? key -> List.of() : resolver;
     }
 
+    public static Vec3 listenerPosition() {
+        ListenerState listener = listenerState;
+        return listener.active ? new Vec3(listener.x, listener.y, listener.z) : null;
+    }
+
     public static void updateListenerFromClient() {
         var mc = Minecraft.getInstance();
         if (mc == null || mc.level == null || mc.player == null) {
@@ -466,6 +471,7 @@ public final class SpatialAudioEngine {
         private boolean openedHrtfPreference;
         private boolean hrtfActive;
         private boolean stereoOutput;
+        private SpeakerRoomReverb roomReverb;
         private long lastDeviceCheckMs;
         private long lastPhysicsConfigSyncMs;
         private long lastErrorLogMs;
@@ -583,6 +589,9 @@ public final class SpatialAudioEngine {
             openedDevice = req;
             openedHrtfPreference = listener.hrtf;
             SoundPhysicsBridge.onContextCreated();
+            if (alcCaps.ALC_EXT_EFX && ALC10.alcGetInteger(dev, EXTEfx.ALC_MAX_AUXILIARY_SENDS) > 0) {
+                roomReverb = SpeakerRoomReverb.create();
+            }
             lastPhysicsConfigSyncMs = System.currentTimeMillis();
             String devName = ALC10.alcGetString(dev, ALC10.ALC_DEVICE_SPECIFIER);
             LOGGER.info("MonoKit spatial OpenAL context initialized on device={} outputMode={} hrtfActive={} efx={}",
@@ -629,6 +638,10 @@ public final class SpatialAudioEngine {
         }
 
         private void closeContext() {
+            if (roomReverb != null) {
+                roomReverb.close();
+                roomReverb = null;
+            }
             SoundPhysicsBridge.onContextClosed();
             hrtfActive = false;
             stereoOutput = false;
@@ -794,6 +807,7 @@ public final class SpatialAudioEngine {
                     AL10.alSourcei(id, AL10.AL_SOURCE_RELATIVE, AL10.AL_FALSE);
                     AL10.alSourcei(id, AL10.AL_LOOPING, AL10.AL_FALSE);
                     AL10.alSourcef(id, AL10.AL_PITCH, 1.0f);
+                    attachRoomReverb(id, stream.isMic);
                     stream.sources.put(sp.id(), src);
                 } else if (src.channel != sp.channel()) {
                     flushSpeakerSource(src, stream.basePrebuffer);
@@ -851,6 +865,7 @@ public final class SpatialAudioEngine {
             if (!SoundPhysicsBridge.isActive()) {
                 if (src.physicsApplied) {
                     SoundPhysicsBridge.resetSource(src.sourceId);
+                    attachRoomReverb(src.sourceId, isMic);
                     src.physicsApplied = false;
                 }
                 return;
@@ -866,12 +881,17 @@ public final class SpatialAudioEngine {
             }
             SoundPhysicsBridge.processSource(src.sourceId, center.x, center.y, center.z, isMic);
             SoundPhysicsBridge.clearDirectOcclusion(src.sourceId);
+            attachRoomReverb(src.sourceId, isMic);
             src.lastPhysicsMs = now;
             src.lastPhysListenerX = listener.x;
             src.lastPhysListenerY = listener.y;
             src.lastPhysListenerZ = listener.z;
             src.lastPhysCenter = center;
             src.physicsApplied = true;
+        }
+
+        private void attachRoomReverb(int sourceId, boolean isMic) {
+            if (!isMic && roomReverb != null) roomReverb.attach(sourceId);
         }
 
         private void handlePacket(ActiveStream stream, StreamQueue queue, AudioPacket pkt) {

@@ -38,10 +38,11 @@ public final class ClientMicrophones {
     }
 
     public static List<ClientSpeaker> speakersForMicStream(String streamKey) {
-        UUID micId = parseMicStreamId(streamKey);
-        if (micId == null) return List.of();
-        ClientMic mic = mics.get(micId);
-        if (mic == null || !mic.isLive() || mic.stageId().isEmpty()) return List.of();
+        return speakersForMic(byId(parseMicStreamId(streamKey)));
+    }
+
+    public static List<ClientSpeaker> speakersForMic(ClientMic mic) {
+        if (mic == null || !mic.isLive()) return List.of();
         String targetStage = mic.stageId();
         var matched = new ArrayList<ClientSpeaker>();
         for (var sp : ClientSpeakers.all()) {

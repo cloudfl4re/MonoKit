@@ -1,18 +1,24 @@
 package dev.cloudfl4re.monokit.voice;
 
+import de.maxhenkel.voicechat.api.VoicechatClientApi;
 import de.maxhenkel.voicechat.api.events.ClientReceiveSoundEvent;
 import de.maxhenkel.voicechat.api.events.ClientSoundEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import dev.cloudfl4re.monokit.client.audio.ClientMic;
 import dev.cloudfl4re.monokit.client.audio.ClientMicrophones;
+import dev.cloudfl4re.monokit.client.audio.ClientSpeaker;
 import dev.cloudfl4re.monokit.client.audio.SpatialAudioEngine;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 
 public final class ClientVoiceHandler {
-    private static final int SAMPLE_RATE = 48000;
-    private static final double VOICE_PRESENCE_BOOST = 1.35;
-    private static final short[] SILENCE_960 = new short[960];
+    private static final int FRAME_SAMPLES = 960;
+    private static final int MAX_SPEAKERS_PER_MIC = 64;
+    private static final short[] SILENCE = new short[FRAME_SAMPLES];
 
     private ClientVoiceHandler() {
     }
@@ -23,69 +29,61 @@ public final class ClientVoiceHandler {
     }
 
     private static void onStaticSound(ClientReceiveSoundEvent.StaticSound event) {
-        UUID channelId = event.getId();
-        if (channelId == null) return;
-        ClientMic mic = ClientMicrophones.byId(channelId);
+        ClientMic mic = ClientMicrophones.byId(event.getId());
         if (mic == null) return;
         short[] raw = event.getRawAudio();
-        event.setRawAudio(silenceFor(raw));
-        if (raw == null || raw.length == 0 || !mic.isLive()) return;
-        byte[] pcm = toPcm16(raw, mic.gain());
-        SpatialAudioEngine.submitEvent(
-                "mic:" + mic.id(),
-                SpatialAudioEngine.EventKind.DATA,
-                SAMPLE_RATE,
-                raw.length,
-                0L,
-                pcm,
-                pcm,
-                pcm
-        );
+        event.setRawAudio(raw != null && raw.length != FRAME_SAMPLES ? new short[raw.length] : SILENCE);
+        playThroughSpeakers(event.getVoicechat(), mic, raw);
     }
 
     private static void onLocalSound(ClientSoundEvent event) {
         var mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null) return;
-        ClientMic active = ClientMicrophones.activeForPlayer(mc.player.getUUID());
-        if (active == null || !active.isLive() || !active.earMonitor()) return;
-        short[] raw = event.getRawAudio();
-        if (raw == null || raw.length == 0) return;
-        byte[] pcm = toPcm16(raw, active.gain());
-        SpatialAudioEngine.submitEvent(
-                "mic-monitor:" + active.id(),
-                SpatialAudioEngine.EventKind.DATA,
-                SAMPLE_RATE,
-                raw.length,
-                0L,
-                pcm,
-                pcm,
-                pcm
-        );
+        var player = mc == null ? null : mc.player;
+        if (player == null) return;
+        ClientMic active = ClientMicrophones.activeForPlayer(player.getUUID());
+        if (active != null && active.earMonitor()) {
+            playThroughSpeakers(event.getVoicechat(), active, event.getRawAudio());
+        }
     }
 
-    private static short[] silenceFor(short[] raw) {
-        if (raw == null || raw.length == 0) return new short[0];
-        if (raw.length == SILENCE_960.length) return SILENCE_960;
-        return new short[raw.length];
-    }
+    private static void playThroughSpeakers(VoicechatClientApi api, ClientMic mic, short[] raw) {
+        if (raw == null || raw.length != FRAME_SAMPLES || !mic.isLive() || mic.gain() <= 0.0) return;
+        Vec3 listener = SpatialAudioEngine.listenerPosition();
+        if (listener == null) return;
 
-    private static byte[] toPcm16(short[] samples, double gain) {
-        byte[] out = new byte[samples.length * 2];
-        double clampedGain = (Double.isFinite(gain) ? Math.clamp(gain, 0.0, 2.0) : 1.0) * VOICE_PRESENCE_BOOST;
-        for (int i = 0; i < samples.length; i++) {
-            double norm = (samples[i] / 32768.0) * clampedGain;
-            double shaped;
-            if (Math.abs(norm) <= 0.8) {
-                shaped = norm;
-            } else {
-                shaped = Math.signum(norm) * (0.8 + 0.2 * Math.tanh((Math.abs(norm) - 0.8) / 0.2));
+        var targets = new ArrayList<SpeakerTarget>();
+        for (var speaker : ClientMicrophones.speakersForMic(mic)) {
+            if (speaker.gain() <= 0.0) continue;
+            Vec3 position = speaker.emissionPoint();
+            double distanceSquared = position.distanceToSqr(listener);
+            if (distanceSquared < speaker.maxDistance() * speaker.maxDistance()) {
+                targets.add(new SpeakerTarget(speaker, position, distanceSquared));
             }
-            int scaled = (int) Math.round(shaped * 32767.0);
-            if (scaled > Short.MAX_VALUE) scaled = Short.MAX_VALUE;
-            else if (scaled < Short.MIN_VALUE) scaled = Short.MIN_VALUE;
-            out[i * 2] = (byte) (scaled & 0xFF);
-            out[i * 2 + 1] = (byte) ((scaled >> 8) & 0xFF);
+        }
+        if (targets.size() > MAX_SPEAKERS_PER_MIC) {
+            targets.sort(Comparator.comparingDouble(SpeakerTarget::distanceSquared));
+        }
+        int count = Math.min(targets.size(), MAX_SPEAKERS_PER_MIC);
+        for (int i = 0; i < count; i++) {
+            var target = targets.get(i);
+            var speaker = target.speaker();
+            Vec3 position = target.position();
+            UUID channelId = UUID.nameUUIDFromBytes(("monokit:mic:" + mic.id() + ":" + speaker.id()).getBytes(StandardCharsets.UTF_8));
+            var channel = api.createLocationalAudioChannel(channelId, api.createPosition(position.x, position.y, position.z));
+            channel.setDistance((float) speaker.maxDistance());
+            channel.play(withGain(raw, mic.gain() * speaker.gain()));
+        }
+    }
+
+    private static short[] withGain(short[] samples, double gain) {
+        if (gain == 1.0) return samples;
+        short[] out = new short[samples.length];
+        for (int i = 0; i < samples.length; i++) {
+            out[i] = (short) Math.clamp(Math.round(samples[i] * gain), Short.MIN_VALUE, Short.MAX_VALUE);
         }
         return out;
+    }
+
+    private record SpeakerTarget(ClientSpeaker speaker, Vec3 position, double distanceSquared) {
     }
 }
