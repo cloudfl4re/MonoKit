@@ -62,6 +62,12 @@ public record ClientSpeaker(
         return new Vec3(pos.getX() + 0.5, y, pos.getZ() + 0.5);
     }
 
+    Vec3 emissionPoint(Vec3 center) {
+        double frontOffset = kind != null && kind.isRoomSpeaker() ? 0.42 : 0.56;
+        Vec3 direction = facingVector();
+        return center.add(direction.x * frontOffset, 0.0, direction.z * frontOffset);
+    }
+
     public Vec3 facingVector() {
         return switch (facing) {
             case "east" -> new Vec3(1.0, 0.0, 0.0);

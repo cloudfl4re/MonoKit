@@ -23,7 +23,7 @@ public final class FixturePlacement {
     public static final float LONG_SPEAKER_HEIGHT = 4.816f;
     public static final float STACK_SPEAKER_HEIGHT = 2.375f;
     public static final float SPEAKER_HEIGHT = 0.9375f;
-    public static final float MIC_STAND_HEIGHT = 1.72f;
+    public static final float MIC_STAND_HEIGHT = 1.525f;
 
     public static final float LASER_PIVOT_Y = 0.35f;
     public static final float LASER_WALL_DY = 0.15f;
@@ -56,7 +56,7 @@ public final class FixturePlacement {
     private static final VoxelShape STACK_SPEAKER_CAP_FLOOR = Block.box(0.0, 0.0, 0.0, 16.0, 6.0, 16.0);
     private static final VoxelShape[] SPEAKER_SHAPES = rotatedShapes(0.15, 0.0, 0.15, 0.85, 0.94, 0.85);
     private static final VoxelShape MIC_STAND_BASE_SHAPE = Block.box(4.0, 0.0, 4.0, 12.0, 16.0, 12.0);
-    private static final VoxelShape MIC_STAND_TOP_SHAPE = Block.box(4.5, 0.0, 4.5, 11.5, 12.5, 11.5);
+    private static final VoxelShape MIC_STAND_TOP_SHAPE = Block.box(4.5, 0.0, 4.5, 11.5, (MIC_STAND_HEIGHT - 1.0) * 16.0, 11.5);
 
     static {
         PROFILE_SHAPES[Mount.FLOOR.ordinal()] = rotatedShapes(0.20, 0.00, 0.09, 0.80, 0.94, 0.75);

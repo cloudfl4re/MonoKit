@@ -3,9 +3,9 @@ package dev.cloudfl4re.monokit.client;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexBuffer;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -128,7 +128,7 @@ public final class SurfaceLightRenderer {
         FixtureLightShaders.beginSurfaceDepth();
         RenderSystem.setShader(FixtureLightShaders::surface);
         RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
-        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, viewMatrix, projMatrix, minecraft.getWindow());
+        setFrameUniforms(shader, viewMatrix, projMatrix);
         shader.apply();
         try {
             for (int s = 0; s < visCount; s++) {
@@ -195,6 +195,15 @@ public final class SurfaceLightRenderer {
             Arrays.fill(visPatch, 0, visCount, null);
             Arrays.fill(visEnv, 0, visCount, null);
         }
+    }
+
+    private static void setFrameUniforms(ShaderInstance shader, Matrix4f view, Matrix4f projection) {
+        shader.setSampler("Sampler0", RenderSystem.getShaderTexture(0));
+        if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(view);
+        if (shader.PROJECTION_MATRIX != null) shader.PROJECTION_MATRIX.set(projection);
+        if (shader.COLOR_MODULATOR != null) shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+        if (shader.FOG_START != null) shader.FOG_START.set(RenderSystem.getShaderFogStart());
+        if (shader.FOG_END != null) shader.FOG_END.set(RenderSystem.getShaderFogEnd());
     }
 
     private static void uploadVec(Uniform uniform, Vec3 vector) {

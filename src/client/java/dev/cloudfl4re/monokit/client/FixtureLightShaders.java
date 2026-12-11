@@ -55,7 +55,7 @@ public final class FixtureLightShaders {
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:panel_light"), DefaultVertexFormat.NEW_ENTITY), value -> panel = value);
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:panel_halo"), DefaultVertexFormat.POSITION_TEX_COLOR), value -> panelHalo = value);
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:panel_wash"), DefaultVertexFormat.POSITION_TEX_COLOR), value -> panelWash = value);
-        event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:beam_light"), DefaultVertexFormat.BLOCK), value -> beam = value);
+        event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:beam_light"), BeamMeshCache.FORMAT), value -> beam = value);
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:laser_beam"), DefaultVertexFormat.POSITION_TEX_COLOR), value -> laserBeam = value);
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:laser_sheet"), DefaultVertexFormat.POSITION_TEX_COLOR), value -> laserSheet = value);
         event.registerShader(new ShaderInstance(resources, ResourceLocation.parse("monokit:surface_light"), DefaultVertexFormat.POSITION_TEX_COLOR), value -> surface = value);

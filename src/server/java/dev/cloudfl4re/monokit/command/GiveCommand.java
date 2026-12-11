@@ -27,9 +27,7 @@ public final class GiveCommand {
             }
         } else if ("handheld_mic".equals(targetKind)) {
             for (int i = 0; i < amount; i++) {
-                var rec = runtime.microphones().createHandheld("", "");
-                player.getInventory().addItem(runtime.microphones().createHandheldItem(rec))
-                        .values().forEach(rest -> player.getWorld().dropItemNaturally(player.getLocation(), rest));
+                runtime.microphones().giveHandheld(player, "", "");
             }
         } else {
             FixtureKind kind = FixtureKind.valueOf(targetKind.toUpperCase(Locale.ROOT));

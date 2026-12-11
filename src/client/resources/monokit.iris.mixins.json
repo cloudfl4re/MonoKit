@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "dev.cloudfl4re.monokit.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "IrisIncludeGraphMixin"
+  ]
+}

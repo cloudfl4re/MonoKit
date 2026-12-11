@@ -280,6 +280,14 @@ public final class BeamOcclusion {
                               double tx, double ty, double tz,
                               boolean hasIgnoreA, int ax, int ay, int az,
                               boolean hasIgnoreB, int bx2, int by2, int bz2) {
+        return isOccluded(level, fx, fy, fz, tx, ty, tz,
+                hasIgnoreA, ax, ay, az, hasIgnoreB, bx2, by2, bz2, null);
+    }
+
+    static boolean isOccluded(Level level, double fx, double fy, double fz,
+                              double tx, double ty, double tz,
+                              boolean hasIgnoreA, int ax, int ay, int az,
+                              boolean hasIgnoreB, int bx2, int by2, int bz2, ChunkBlockStateCache blockStates) {
         double dx = tx - fx, dy = ty - fy, dz = tz - fz;
         if (dx * dx + dy * dy + dz * dz < 1e-12) return false;
 
@@ -394,7 +402,9 @@ public final class BeamOcclusion {
             boolean ignored = (hasIgnoreA && bx == ax && by == ay && bz == az)
                     || (hasIgnoreB && bx == bx2 && by == by2 && bz == bz2);
             if (!ignored) {
-                BlockState state = section.getBlockState(bx & 15, by & 15, bz & 15);
+                BlockState state = blockStates == null
+                        ? section.getBlockState(bx & 15, by & 15, bz & 15)
+                        : blockStates.get(section, bx, by, bz);
                 if (!state.isAir()) {
                     double[] boxes = boxesFor(state, level, bx, by, bz);
                     if (boxes.length > 0

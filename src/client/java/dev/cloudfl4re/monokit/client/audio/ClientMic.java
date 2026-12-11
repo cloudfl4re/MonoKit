@@ -1,5 +1,6 @@
 package dev.cloudfl4re.monokit.client.audio;
 
+import dev.cloudfl4re.monokit.items.FixturePlacement;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
@@ -31,6 +32,6 @@ public record ClientMic(
     }
 
     public Vec3 badgeAnchor() {
-        return new Vec3(pos.getX() + 0.5, pos.getY() + 2.05, pos.getZ() + 0.5);
+        return new Vec3(pos.getX() + 0.5, pos.getY() + FixturePlacement.MIC_STAND_HEIGHT + 0.33, pos.getZ() + 0.5);
     }
 }

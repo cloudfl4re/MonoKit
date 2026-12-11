@@ -63,10 +63,7 @@ public final class MicCommand {
         Player target = args.length >= 4 ? Bukkit.getPlayerExact(args[3]) : (sender instanceof Player p ? p : null);
         if (target == null || !target.isOnline()) throw new IllegalArgumentException("player_required");
         String customName = args.length >= 5 ? args[4] : "";
-        var created = runtime.microphones().createHandheld(stage.id().toString(), customName);
-        var item = runtime.microphones().createHandheldItem(created);
-        target.getInventory().addItem(item).values()
-                .forEach(drop -> target.getWorld().dropItemNaturally(target.getLocation(), drop));
+        var created = runtime.microphones().giveHandheld(target, stage.id().toString(), customName);
         runtime.message(sender, "mic_handheld_given", target.getName(), created.name, stage.name());
     }
 

@@ -49,7 +49,7 @@ public final class FixtureItemRenderer extends BlockEntityWithoutLevelRenderer {
                 case LONG_SPEAKER -> -2.41f;
                 case STACK_SPEAKER -> -1.19f;
                 case SPEAKER -> -0.47f;
-                case MIC_STAND -> -0.88f;
+                case MIC_STAND -> -0.80f;
                 case HANDHELD_MIC -> -0.48f;
                 default -> -0.5f;
             };

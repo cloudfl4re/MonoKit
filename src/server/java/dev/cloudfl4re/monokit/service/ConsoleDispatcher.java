@@ -102,9 +102,14 @@ public final class ConsoleDispatcher {
                     microphones.rename(uuid(data, "id"), stageId, data.get("name").getAsString());
                 }
                 case "mic.deleteHandheld" -> {
-                    String stageId = optStageId(data);
-                    microphones.deleteHandheld(uuid(data, "id"), stageId);
-                    reply.addProperty("message", messages.text("mic_handheld_deleted"));
+                    if (data.has("ids")) {
+                        var targetIds = ids(data);
+                        microphones.deleteHandhelds(targetIds, requireStageId(data));
+                        reply.addProperty("message", messages.text("mic_handheld_batch_deleted", targetIds.size()));
+                    } else {
+                        microphones.deleteHandheld(uuid(data, "id"), optStageId(data));
+                        reply.addProperty("message", messages.text("mic_handheld_deleted"));
+                    }
                 }
                 case "fixture.holdStrobe" -> {
                     String stageId = optStageId(data);
@@ -317,14 +322,7 @@ public final class ConsoleDispatcher {
         var player = Bukkit.getPlayerExact(playerName);
         if (player == null || !player.isOnline()) throw new IllegalArgumentException("player_required");
         String customName = optStr(data, "name", "");
-        var created = microphones.createHandheld(stage.id().toString(), customName);
-        var micItem = microphones.createHandheldItem(created);
-        var leftover = player.getInventory().addItem(micItem);
-        if (!leftover.isEmpty()) {
-            for (var drop : leftover.values()) {
-                player.getWorld().dropItemNaturally(player.getLocation(), drop);
-            }
-        }
+        var created = microphones.giveHandheld(player, stage.id().toString(), customName);
         return messages.text("mic_handheld_given", player.getName(), created.name, stage.name());
     }
 

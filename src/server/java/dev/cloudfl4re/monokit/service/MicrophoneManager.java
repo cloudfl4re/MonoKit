@@ -72,11 +72,22 @@ public final class MicrophoneManager {
     }
 
     public HandheldMicRecord createHandheld(String stageId, String rawName) {
+        return createHandheld(stageId, rawName, "");
+    }
+
+    public HandheldMicRecord giveHandheld(Player player, String stageId, String rawName) {
+        var record = createHandheld(stageId, rawName, player.getName());
+        player.getInventory().addItem(createHandheldItem(record)).values()
+                .forEach(drop -> player.getWorld().dropItemNaturally(player.getLocation(), drop));
+        return record;
+    }
+
+    private HandheldMicRecord createHandheld(String stageId, String rawName, String playerName) {
         if (handhelds.size() >= MAX_HANDHELD_MICS) throw new IllegalArgumentException("fixture_limit");
         String safeStage = stageId == null ? "" : stageId.trim();
         if (!safeStage.isEmpty() && !stages.exists(safeStage)) throw new IllegalArgumentException("stage_not_found");
         String name = (rawName == null || rawName.isBlank())
-                ? "无线麦克风 #" + (handhelds.size() + 1)
+                ? defaultHandheldName(playerName)
                 : Names.validate(rawName);
         var state = MicrophoneState.defaults(FixtureKind.HANDHELD_MIC).revised(fixtures.nextRevision());
         var record = new HandheldMicRecord(UUID.randomUUID(), name, safeStage, state);
@@ -84,6 +95,19 @@ public final class MicrophoneManager {
         syncDocument();
         changed.run();
         return record;
+    }
+
+    private String defaultHandheldName(String playerName) {
+        if (playerName.isEmpty()) return "无线麦克风 #" + (handhelds.size() + 1);
+        var names = new HashSet<String>();
+        for (var record : handhelds.values()) names.add(record.name);
+        int number = 1;
+        String prefix = "无线" + playerName + "#";
+        String name = prefix + number + "号麦克风";
+        while (names.contains(name)) {
+            name = prefix + ++number + "号麦克风";
+        }
+        return name;
     }
 
     public HandheldMicRecord ensureHandheldForItem(ItemStack item, String stageId) {
@@ -205,10 +229,19 @@ public final class MicrophoneManager {
     }
 
     public void deleteHandheld(UUID id, String expectedStageId) {
-        HandheldMicRecord hh = handhelds.get(id);
-        if (hh == null) throw new IllegalArgumentException("not_found");
-        requireStageMatch(hh.stageId, expectedStageId);
-        handhelds.remove(id);
+        deleteHandhelds(List.of(id), expectedStageId);
+    }
+
+    public void deleteHandhelds(List<UUID> ids, String expectedStageId) {
+        if (ids.isEmpty() || ids.size() > MAX_HANDHELD_MICS || new HashSet<>(ids).size() != ids.size()) {
+            throw new IllegalArgumentException("invalid");
+        }
+        for (var id : ids) {
+            HandheldMicRecord hh = handhelds.get(id);
+            if (hh == null) throw new IllegalArgumentException("not_found");
+            requireStageMatch(hh.stageId, expectedStageId);
+        }
+        ids.forEach(handhelds::remove);
         syncDocument();
         changed.run();
     }

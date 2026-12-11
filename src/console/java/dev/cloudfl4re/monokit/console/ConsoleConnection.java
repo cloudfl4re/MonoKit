@@ -35,8 +35,8 @@ public final class ConsoleConnection implements AutoCloseable {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).executor(worker).build();
     private final ArrayBlockingQueue<String> outgoing = new ArrayBlockingQueue<>(256);
     private final ConcurrentHashMap<Integer, ArrayBlockingQueue<String>> instanceResults = new ConcurrentHashMap<>();
-    private final AtomicReference<String> snapshot = new AtomicReference<>("{}");
-    private final AtomicLong snapshotVersion = new AtomicLong(1);
+    private final AtomicReference<ConsoleViewSnapshot> snapshot =
+            new AtomicReference<>(ConsoleViewSnapshot.from(null, "{}", new JsonObject()));
     private final AtomicReference<String> sharedConsolesJson = new AtomicReference<>("[]");
     private final AtomicLong sharedConsolesVersion = new AtomicLong(1);
     private final AtomicInteger statusVersion = new AtomicInteger(1);
@@ -133,8 +133,9 @@ public final class ConsoleConnection implements AutoCloseable {
     public String status() { return status; }
     public int statusVersion() { return statusVersion.get(); }
     public String renderStatus() { return ClientBridgeHook.renderStatus(); }
-    public String snapshot() { return snapshot.get(); }
-    public long snapshotVersion() { return snapshotVersion.get(); }
+    public String snapshot() { return snapshot.get().raw(); }
+    public long snapshotVersion() { return snapshot.get().version(); }
+    public ConsoleViewSnapshot uiSnapshot() { return snapshot.get(); }
     public String sharedConsolesJson() { return sharedConsolesJson.get(); }
     public long sharedConsolesVersion() { return sharedConsolesVersion.get(); }
     public long sharedSavedAt() { return sharedSavedAt; }
@@ -169,9 +170,11 @@ public final class ConsoleConnection implements AutoCloseable {
         }
     }
 
-    private void setSnapshot(String next) {
-        snapshot.set(next);
-        snapshotVersion.incrementAndGet();
+    private void publishSnapshot(long connectionGeneration, String raw, JsonObject json) {
+        var next = ConsoleViewSnapshot.from(snapshot.get(), raw, json);
+        synchronized (this) {
+            if (generation == connectionGeneration && !closed) snapshot.set(next);
+        }
     }
 
     private void setSharedConsoles(String nextJson, long serverVer, long savedAt, String savedBy,
@@ -397,7 +400,7 @@ public final class ConsoleConnection implements AutoCloseable {
             queue.clear();
         }
         if (clearSnap) {
-            setSnapshot("{}");
+            snapshot.set(ConsoleViewSnapshot.from(snapshot.get(), "{}", new JsonObject()));
             setSharedConsoles("[]", -1, 0L, "", "", 0, false, false, false, 0, 0);
         }
         setStatus(nextStatus);
@@ -569,7 +572,7 @@ public final class ConsoleConnection implements AutoCloseable {
                             } else if (!hasReceivedState || serverSupportsShared) {
                                 setSharedConsoles("[]", 0L, 0L, "", "", 0, false, true, false, 0, 0);
                             }
-                            setSnapshot(value);
+                            publishSnapshot(id, value, json);
                         }
                         case "result" -> routeResult(json, value);
                         default -> {}

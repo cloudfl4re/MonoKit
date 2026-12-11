@@ -9,6 +9,9 @@ displayName="MonoKit"
 authors="cloudfl4re, FunnierStation"
 description='''MonoKit 舞台设备物品与客户端灯光显示。服务端与玩家客户端安装同一份模组，配合 Youer 插件使用；控台由独立客户端模组 MonoKit Console 提供。'''
 
+[[mixins]]
+config="monokit.iris.mixins.json"
+
 [[dependencies.monokit]]
 modId="neoforge"
 type="required"

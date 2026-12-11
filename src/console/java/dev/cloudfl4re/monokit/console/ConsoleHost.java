@@ -1,15 +1,13 @@
 package dev.cloudfl4re.monokit.console;
 
 import com.github.squi2rel.arc.backend.minecraft.ArcRuntime;
-import com.github.squi2rel.arc.script.ScriptEnvironment;
 import com.github.squi2rel.arcworld.WorldPanel;
+import com.github.squi2rel.arcworld.WorldUI;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -21,12 +19,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class ConsoleHost {
     public static final int MAX_INSTANCES = 8;
     public static final KeyMapping KEY = new KeyMapping("key.monokit_console.open", InputConstants.KEY_G, "key.categories.monokit");
+    static final KeyMapping SPAWN_IN_FRONT_KEY = new KeyMapping("key.monokit_console.spawn_in_front",
+            KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM, InputConstants.KEY_PAGEUP, "key.categories.monokit");
     private static final Logger LOGGER = LoggerFactory.getLogger("MonoKit-Console");
     private static final ConsoleLayoutStore STORE = new ConsoleLayoutStore();
     private static final List<ConsoleInstance> INSTANCES = new ArrayList<>();
@@ -36,7 +37,6 @@ public final class ConsoleHost {
 
     private static ConsoleConnection connection;
     private static volatile String endpoint = "ws://127.0.0.1:2500/ws";
-    private static String scriptCache;
     private static int lastScreenId = -1;
     private static int nextRemoteRoutingId = 1000;
     private static long lastReconciledSharedVer = -1;
@@ -193,7 +193,7 @@ public final class ConsoleHost {
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.needsUpload && inst.visible && "world".equals(inst.host)) {
                     inst.needsUpload = false;
-                    inst.eval("if(this.monoConsole)monoConsole.republish()", "MonoKit-retry-upload");
+                    inst.view.republish();
                 }
             }
         }
@@ -218,7 +218,7 @@ public final class ConsoleHost {
         if ("screen".equals(target.host)) {
             beforeScreenMount(target.id);
         }
-        target.eval("if(this.monoConsole)monoConsole.show()", "MonoKit-open");
+        target.view.show();
         bumpLayout();
     }
 
@@ -239,9 +239,9 @@ public final class ConsoleHost {
                 if (STORE.sharedEnabled && inst.pendingWorldJson != null && !inst.pendingWorldJson.isEmpty()) {
                     inst.pendingStateJson = inst.pendingWorldJson;
                     inst.pendingWorldJson = "";
-                    inst.eval("if(this.monoConsole)monoConsole.mountSharedWorld()", "MonoKit-show-pending-world");
+                    inst.view.mountSharedWorld();
                 } else {
-                    inst.eval("if(this.monoConsole)monoConsole.hide()", "MonoKit-hide");
+                    inst.view.hide();
                 }
                 bumpLayout();
                 return;
@@ -254,7 +254,7 @@ public final class ConsoleHost {
             for (int id : toShow) {
                 var inst = findById(id);
                 if (inst != null && !inst.visible) {
-                    inst.eval("if(this.monoConsole)monoConsole.show()", "MonoKit-show");
+                    inst.view.show();
                     restored = true;
                 }
             }
@@ -277,7 +277,7 @@ public final class ConsoleHost {
             if ("screen".equals(hiddenTarget.host)) {
                 beforeScreenMount(hiddenTarget.id);
             }
-            hiddenTarget.eval("if(this.monoConsole)monoConsole.show()", "MonoKit-show");
+            hiddenTarget.view.show();
             bumpLayout();
             return;
         }
@@ -285,7 +285,7 @@ public final class ConsoleHost {
         for (var inst : new ArrayList<>(INSTANCES)) {
             if (inst.visible) {
                 HIDDEN_WORLD_BATCH.add(inst.id);
-                inst.eval("if(this.monoConsole)monoConsole.hide()", "MonoKit-hide");
+                inst.view.hide();
             }
         }
         bumpLayout();
@@ -504,10 +504,17 @@ public final class ConsoleHost {
         return slot;
     }
 
+    private static boolean isWorldPositionOccupied(int selfId, WorldPanel panel) {
+        for (var inst : INSTANCES) {
+            if (inst.id != selfId && inst.visible && inst.view.placement.isAt(panel)) return true;
+        }
+        return false;
+    }
+
     static void beforeScreenMount(int callerId) {
         for (var inst : new ArrayList<>(INSTANCES)) {
             if (inst.id != callerId && inst.visible && "screen".equals(inst.host)) {
-                inst.eval("if(this.monoConsole)monoConsole.hide()", "MonoKit-hide-other");
+                inst.view.hide();
             }
         }
         lastScreenId = callerId;
@@ -652,6 +659,13 @@ public final class ConsoleHost {
         Minecraft.getInstance().tell(() -> spawnInternal(preferredHost, -1, null));
     }
 
+    static void spawnInFront() {
+        var minecraft = Minecraft.getInstance();
+        if (minecraft.player != null && minecraft.level != null && minecraft.screen == null) {
+            spawnInternal("world", -1, null, true);
+        }
+    }
+
     static void focusDeferred(int targetId) {
         Minecraft.getInstance().tell(() -> focusInternal(targetId));
     }
@@ -717,7 +731,7 @@ public final class ConsoleHost {
         if (enabled) {
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.visible && "world".equals(inst.host)) {
-                    inst.eval("if(this.monoConsole)monoConsole.republish()", "MonoKit-save-pose");
+                    inst.view.republish();
                 }
             }
         }
@@ -767,7 +781,7 @@ public final class ConsoleHost {
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.visible && "world".equals(inst.host)) {
                     inst.needsUpload = false;
-                    inst.eval("if(this.monoConsole)monoConsole.republish()", "MonoKit-republish");
+                    inst.view.republish();
                 }
             }
             return;
@@ -859,7 +873,7 @@ public final class ConsoleHost {
                 } else {
                     if (!sameDim) {
                         if ("world".equals(existing.host) && existing.visible) {
-                            existing.eval("if(this.monoConsole)monoConsole.hide()", "MonoKit-dim-hide");
+                            existing.view.hide();
                         }
                         existing.pendingWorldJson = "";
                         continue;
@@ -873,18 +887,18 @@ public final class ConsoleHost {
                         if (fromOther) {
                             if ("world".equals(existing.host) && existing.visible) {
                                 existing.pendingStateJson = obj.toString();
-                                existing.eval("if(this.monoConsole)monoConsole.applySharedUpdate()", "MonoKit-sync-slot");
+                                existing.view.applySharedUpdate();
                             } else if (!existing.visible && !HIDDEN_WORLD_BATCH.contains(slot)) {
                                 existing.pendingStateJson = obj.toString();
                                 existing.pendingWorldJson = "";
-                                existing.eval("if(this.monoConsole)monoConsole.mountSharedWorld()", "MonoKit-mount-shared");
+                                existing.view.mountSharedWorld();
                             } else if ("screen".equals(existing.host) && existing.visible) {
                                 existing.pendingWorldJson = obj.toString();
                             }
                         }
                     } else if (!existing.visible && !HIDDEN_WORLD_BATCH.contains(slot) && "world".equals(existing.host)) {
                         existing.pendingStateJson = obj.toString();
-                        existing.eval("if(this.monoConsole)monoConsole.mountSharedWorld()", "MonoKit-dim-restore");
+                        existing.view.mountSharedWorld();
                     }
                 }
                 continue;
@@ -900,7 +914,7 @@ public final class ConsoleHost {
                 remote.lastAppliedRevision = rev;
                 if (mySession.isEmpty() || !updatedBy.equals(mySession)) {
                     remote.pendingStateJson = obj.toString();
-                    remote.eval("if(this.monoConsole)monoConsole.applySharedUpdate()", "MonoKit-sync-remote");
+                    remote.view.applySharedUpdate();
                 }
             }
         }
@@ -975,15 +989,12 @@ public final class ConsoleHost {
         try {
             if (!ArcRuntime.initialized()) ArcRuntime.init(minecraft);
             connection.registerInstance(routingId);
-            var env = new ScriptEnvironment();
-            remote = new RemoteInstance(sharedId, routingId, ownerName, slot, env);
+            remote = new RemoteInstance(sharedId, routingId, ownerName, slot);
             remote.pendingStateJson = initialObj.toString();
             remote.lastAppliedRevision = rev;
-            env.put("monoBridge", connection);
-            env.put("monoHost", new HostBridge(routingId, slot, "world", true, ownerName, sharedId, remote));
-            env.setCallbackErrorHandler(error -> LOGGER.error("ArcLib remote callback ({})", sharedId, error));
+            remote.view = new ConsoleView(connection, new HostBridge(routingId, slot, "world", true, ownerName, sharedId, remote));
             REMOTES.put(sharedId, remote);
-            env.evaluate(loadScript(), "monokit-console.js");
+            remote.view.open(false);
         } catch (Exception exception) {
             LOGGER.error("ArcLib remote console ({})", sharedId, exception);
             REMOTES.remove(sharedId);
@@ -1002,7 +1013,7 @@ public final class ConsoleHost {
 
     private static void disposeRemoteQuietly(RemoteInstance remote) {
         try {
-            remote.eval("if(this.monoConsole)monoConsole.dispose()", "MonoKit-remote-close");
+            if (remote.view != null) remote.view.dispose();
         } catch (RuntimeException exception) {
             LOGGER.warn("ArcLib remote dispose ({})", remote.sharedId, exception);
         }
@@ -1012,6 +1023,10 @@ public final class ConsoleHost {
     }
 
     private static void spawnInternal(String preferredHost, int explicitSlot, JsonObject initialPoseObj) {
+        spawnInternal(preferredHost, explicitSlot, initialPoseObj, false);
+    }
+
+    private static void spawnInternal(String preferredHost, int explicitSlot, JsonObject initialPoseObj, boolean placeInFront) {
         if (INSTANCES.size() >= MAX_INSTANCES) return;
         var minecraft = Minecraft.getInstance();
         String host = "world".equals(preferredHost) ? "world" : "screen";
@@ -1021,13 +1036,13 @@ public final class ConsoleHost {
         ConsoleInstance instance = null;
         try {
             if (!ArcRuntime.initialized()) ArcRuntime.init(minecraft);
+            if (placeInFront && WorldUI.playerPose() == null) return;
             ensureConnection();
             if ("screen".equals(host)) {
                 beforeScreenMount(id);
             }
             connection.registerInstance(id);
-            var env = new ScriptEnvironment();
-            instance = new ConsoleInstance(id, env, host);
+            instance = new ConsoleInstance(id, host);
             if (initialPoseObj != null) {
                 instance.pendingStateJson = initialPoseObj.toString();
                 instance.locked = initialPoseObj.has("locked") && initialPoseObj.get("locked").isJsonPrimitive()
@@ -1037,14 +1052,13 @@ public final class ConsoleHost {
                 instance.savedAt = initialPoseObj.has("savedAt") && initialPoseObj.get("savedAt").isJsonPrimitive()
                         ? initialPoseObj.get("savedAt").getAsLong() : 0L;
             }
-            env.put("monoBridge", connection);
-            env.put("monoHost", new HostBridge(id, id, host, false, "", "", instance));
-            env.setCallbackErrorHandler(error -> LOGGER.error("ArcLib callback (#{})", id, error));
+            instance.view = new ConsoleView(connection, new HostBridge(id, id, host, false, "", "", instance));
 
             INSTANCES.add(instance);
             INSTANCES.sort(Comparator.comparingInt(it -> it.id));
 
-            env.evaluate(loadScript(), "monokit-console.js");
+            instance.view.open(placeInFront);
+            if (placeInFront) focusInternal(id);
             if ("screen".equals(instance.host) && instance.visible) {
                 lastScreenId = id;
             }
@@ -1078,7 +1092,7 @@ public final class ConsoleHost {
             if ("screen".equals(target.host)) {
                 beforeScreenMount(targetId);
             }
-            target.eval("if(this.monoConsole)monoConsole.show()", "MonoKit-focus");
+            target.view.show();
             bumpLayout();
             return;
         }
@@ -1086,7 +1100,7 @@ public final class ConsoleHost {
             boolean hidScreen = false;
             for (var inst : new ArrayList<>(INSTANCES)) {
                 if (inst.id != targetId && inst.visible && "screen".equals(inst.host)) {
-                    inst.eval("if(this.monoConsole)monoConsole.hide()", "MonoKit-hide-for-world");
+                    inst.view.hide();
                     hidScreen = true;
                 }
             }
@@ -1133,7 +1147,7 @@ public final class ConsoleHost {
 
     private static void disposeQuietly(ConsoleInstance inst) {
         try {
-            inst.eval("if(this.monoConsole)monoConsole.dispose()", "MonoKit-close");
+            if (inst.view != null) inst.view.dispose();
         } catch (RuntimeException exception) {
             LOGGER.warn("ArcLib dispose (#{})", inst.id, exception);
         }
@@ -1159,14 +1173,6 @@ public final class ConsoleHost {
         return obj.get(key).getAsString();
     }
 
-    private static String loadScript() throws IOException {
-        if (scriptCache != null) return scriptCache;
-        try (var input = ConsoleHost.class.getResourceAsStream("/monokit-console.js")) {
-            if (input == null) throw new IOException("monokit-console.js");
-            scriptCache = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            return scriptCache;
-        }
-    }
 
     private interface StateHolder {
         String pullPendingState();
@@ -1175,7 +1181,7 @@ public final class ConsoleHost {
 
     private static final class ConsoleInstance implements StateHolder {
         final int id;
-        final ScriptEnvironment env;
+        ConsoleView view;
         final long createdAt = System.currentTimeMillis();
         String host;
         boolean visible;
@@ -1187,15 +1193,10 @@ public final class ConsoleHost {
         String pendingStateJson = "";
         String pendingWorldJson = "";
 
-        ConsoleInstance(int id, ScriptEnvironment env, String host) {
+        ConsoleInstance(int id, String host) {
             this.id = id;
-            this.env = env;
             this.host = host;
             this.visible = true;
-        }
-
-        void eval(String code, String name) {
-            env.evaluate(code, name);
         }
 
         @Override
@@ -1218,20 +1219,15 @@ public final class ConsoleHost {
         final int routingId;
         final String ownerName;
         final int slot;
-        final ScriptEnvironment env;
+        ConsoleView view;
         long lastAppliedRevision;
         String pendingStateJson = "";
 
-        RemoteInstance(String sharedId, int routingId, String ownerName, int slot, ScriptEnvironment env) {
+        RemoteInstance(String sharedId, int routingId, String ownerName, int slot) {
             this.sharedId = sharedId;
             this.routingId = routingId;
             this.ownerName = ownerName;
             this.slot = slot;
-            this.env = env;
-        }
-
-        void eval(String code, String name) {
-            env.evaluate(code, name);
         }
 
         @Override
@@ -1311,6 +1307,7 @@ public final class ConsoleHost {
         public String summaryJson() { return ConsoleHost.summaryJson(); }
         public String videoScreensJson() { return ClientBridgeHook.videoScreensJson(); }
         public int worldSlot(int selfId) { return ConsoleHost.worldSlot(selfId); }
+        boolean isWorldPositionOccupied(WorldPanel panel) { return ConsoleHost.isWorldPositionOccupied(id(), panel); }
         public void beforeScreenMount(int selfId) { ConsoleHost.beforeScreenMount(selfId); }
         public void syncState(int selfId, String host, boolean visible) {
             if (!remote) ConsoleHost.syncState(selfId, host, visible);

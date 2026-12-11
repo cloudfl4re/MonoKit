@@ -53,6 +53,7 @@ public final class SurfaceLightMeshes {
     private static final HashMap<Key, Patch> meshes = new HashMap<>();
     private static final IdentityHashMap<BlockState, StateQuads> stateModelCache = new IdentityHashMap<>(512);
     private static final Long2ByteOpenHashMap cornerVisCache = new Long2ByteOpenHashMap(256);
+    private static final ChunkBlockStateCache OCCLUSION_BLOCK_STATES = new ChunkBlockStateCache();
     private static final Direction[] ACTIVE_DIRS_SCRATCH = new Direction[3];
     private static final float[] ACTIVE_SHADES_SCRATCH = new float[3];
     private static final float[] SHADE_BY_ORDINAL_SCRATCH = new float[6];
@@ -144,6 +145,7 @@ public final class SurfaceLightMeshes {
         meshes.clear();
         stateModelCache.clear();
         cornerVisCache.clear();
+        OCCLUSION_BLOCK_STATES.clear();
         lastMissingModelMarker = null;
     }
 
@@ -481,6 +483,7 @@ public final class SurfaceLightMeshes {
         int fixX = fixturePos.getX(), fixY = fixturePos.getY(), fixZ = fixturePos.getZ();
 
         cornerVisCache.clear();
+        OCCLUSION_BLOCK_STATES.clear();
         float[] qx = QX_SCRATCH, qy = QY_SCRATCH, qz = QZ_SCRATCH, qu = QU_SCRATCH, qv = QV_SCRATCH;
         double[] wx = WX_SCRATCH, wy = WY_SCRATCH, wz = WZ_SCRATCH;
         int[] vis = VIS_SCRATCH;
@@ -599,7 +602,7 @@ public final class SurfaceLightMeshes {
                                             }
                                         }
                                         if (BeamOcclusion.isOccluded(level, origin.x, origin.y, origin.z,
-                                                sx, sy, sz, true, fixX, fixY, fixZ, true, bx, by, bz)) {
+                                                sx, sy, sz, true, fixX, fixY, fixZ, true, bx, by, bz, OCCLUSION_BLOCK_STATES)) {
                                             continue;
                                         }
                                     }
@@ -886,7 +889,7 @@ public final class SurfaceLightMeshes {
                         double ty = pull > 0.0 ? sy + toOy * (pull / toOLen) : sy;
                         double tz = pull > 0.0 ? sz + toOz * (pull / toOLen) : sz;
                         vVis = BeamOcclusion.isOccluded(level, origin.x, origin.y, origin.z,
-                                tx, ty, tz, true, fixX, fixY, fixZ, false, 0, 0, 0) ? 0 : 1;
+                                tx, ty, tz, true, fixX, fixY, fixZ, false, 0, 0, 0, OCCLUSION_BLOCK_STATES) ? 0 : 1;
                         cornerVisCache.put(vKey, (byte) vVis);
                     }
                     vis[idx] = vVis;
@@ -1045,7 +1048,7 @@ public final class SurfaceLightMeshes {
                     double ty = pull > 0.0 ? sy + toOy * (pull / toOLen) : sy;
                     double tz = pull > 0.0 ? sz + toOz * (pull / toOLen) : sz;
                     vVis = BeamOcclusion.isOccluded(level, origin.x, origin.y, origin.z,
-                            tx, ty, tz, true, fixX, fixY, fixZ, false, 0, 0, 0) ? 0 : 1;
+                            tx, ty, tz, true, fixX, fixY, fixZ, false, 0, 0, 0, OCCLUSION_BLOCK_STATES) ? 0 : 1;
                     cornerVisCache.put(vKey, (byte) vVis);
                 }
                 vis[idx] = vVis;

@@ -9,6 +9,8 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 @EventBusSubscriber(modid = "monokit_console", value = Dist.CLIENT)
 public final class ConsoleEvents {
+    private static boolean spawnKeyHeld;
+
     private ConsoleEvents() {}
 
     @SubscribeEvent
@@ -16,11 +18,19 @@ public final class ConsoleEvents {
         while (ConsoleHost.KEY.consumeClick()) {
             ConsoleHost.toggle();
         }
+        while (ConsoleHost.SPAWN_IN_FRONT_KEY.consumeClick()) {
+            if (!spawnKeyHeld) {
+                spawnKeyHeld = true;
+                ConsoleHost.spawnInFront();
+            }
+        }
+        spawnKeyHeld = ConsoleHost.SPAWN_IN_FRONT_KEY.isDown();
         ConsoleHost.tick();
     }
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        spawnKeyHeld = false;
         ConsoleHost.close();
         MkcSelectionState.clear();
     }

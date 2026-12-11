@@ -1,5 +1,6 @@
 {
   "key.monokit_console.open": "Open lighting console",
+  "key.monokit_console.spawn_in_front": "Create console in front",
   "key.categories.monokit": "MonoKit",
   "message.monokit_console.failed": "Console could not open: %s"
 }

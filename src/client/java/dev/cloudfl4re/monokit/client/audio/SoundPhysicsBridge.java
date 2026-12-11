@@ -81,14 +81,18 @@ public final class SoundPhysicsBridge {
     public static void resetSource(int sourceId) {
         if (!contextReady || sourceId == 0) return;
         try {
-            AL11.alSourcei(sourceId, EXTEfx.AL_DIRECT_FILTER, EXTEfx.AL_FILTER_NULL);
+            clearDirectOcclusion(sourceId);
             for (int send = 0; send < 4; send++) {
                 AL11.alSource3i(sourceId, EXTEfx.AL_AUXILIARY_SEND_FILTER, EXTEfx.AL_EFFECTSLOT_NULL, send, EXTEfx.AL_FILTER_NULL);
             }
-            AL11.alSourcef(sourceId, EXTEfx.AL_AIR_ABSORPTION_FACTOR, 0.0f);
             AL10.alGetError();
         } catch (Throwable ignored) {
         }
+    }
+
+    static void clearDirectOcclusion(int sourceId) {
+        AL11.alSourcei(sourceId, EXTEfx.AL_DIRECT_FILTER, EXTEfx.AL_FILTER_NULL);
+        AL11.alSourcef(sourceId, EXTEfx.AL_AIR_ABSORPTION_FACTOR, 0.0f);
     }
 
     private static void logRateLimited(String message, Throwable t) {

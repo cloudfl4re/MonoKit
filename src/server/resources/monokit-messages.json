@@ -109,6 +109,7 @@
   "mic_kicked_console": "已断开当前占麦/开麦状态。",
   "mic_handheld_given": "已向 %s 发放无线麦克风 %s（舞台：%s）。",
   "mic_handheld_deleted": "已删除该无线麦克风记录。",
+  "mic_handheld_batch_deleted": "已删除 %s 条无线麦克风记录。",
   "mic_gain_set": "<aqua>已将麦克风 %s 拾音增益设为 %s%%。</aqua>",
   "mic_target_required": "<yellow>请手持无线麦克风，或将准星对准一台落地麦克风。</yellow>",
   "mic_usage": "/monokit mic <give <舞台> [玩家] [名称] | bind <舞台|clear> | toggle | monitor | lock | kick | gain <0-200>>"

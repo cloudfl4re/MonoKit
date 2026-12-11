@@ -12,5 +12,6 @@ public final class ConsoleRegistration {
     @SubscribeEvent
     public static void keys(RegisterKeyMappingsEvent event) {
         event.register(ConsoleHost.KEY);
+        event.register(ConsoleHost.SPAWN_IN_FRONT_KEY);
     }
 }

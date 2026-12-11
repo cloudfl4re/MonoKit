@@ -2,6 +2,7 @@ package dev.cloudfl4re.monokit.client.audio;
 
 import dev.cloudfl4re.monokit.model.SpeakerChannel;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -33,6 +34,8 @@ import org.lwjgl.openal.ALCCapabilities;
 import org.lwjgl.openal.EXTEfx;
 import org.lwjgl.openal.EXTThreadLocalContext;
 import org.lwjgl.openal.SOFTHRTF;
+import org.lwjgl.openal.SOFTOutputLimiter;
+import org.lwjgl.openal.SOFTOutputMode;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
@@ -57,7 +60,14 @@ public final class SpatialAudioEngine {
     private static final int MIC_PREBUFFER_CHUNKS = 3;
     private static final int MIC_MONITOR_PREBUFFER_CHUNKS = 3;
     private static final float MAX_SOURCE_GAIN = 4.0f;
-    private static final float ROLLOFF_FACTOR = 0.45f;
+    private static final double FOCUS_DISTANCE_SCALE = 5.5;
+    private static final double NEAR_SPEAKER_DISTANCE_SPREAD = 1.5;
+    private static final double AMBIENT_GAIN_BUDGET = 1.15;
+    private static final double NEAR_SPEAKER_GAIN_BUDGET = 1.15;
+    private static final double DISTANT_SPEAKER_MIX = 0.24;
+    private static final double MAX_PHASE_BLEND = 0.85;
+    private static final double CABINET_FRONT_LOW_CUT = 0.20;
+    private static final double MAX_REAR_GAIN = Math.pow(10.0, 3.0 / 20.0);
     private static final float HRTF_MAKEUP_BOOST = 1.85f;
     private static final float STEREO_MAKEUP_BOOST = 1.45f;
     private static final long PHYSICS_UPDATE_INTERVAL_MS = 220L;
@@ -81,6 +91,48 @@ public final class SpatialAudioEngine {
     private static volatile Thread workerThread;
 
     private SpatialAudioEngine() {
+    }
+
+    private static double distanceGain(double distance, double maxDistance) {
+        if (distance >= maxDistance) return 0.0;
+        double referenceDistance = Math.min(7.0, maxDistance / 2.0);
+        double distanceRatio = distance / referenceDistance;
+        double rangeFraction = distance / maxDistance;
+        return (1.0 - rangeFraction * rangeFraction) / Math.sqrt(1.0 + distanceRatio * distanceRatio);
+    }
+
+    private static double smoothStep(double fraction) {
+        double t = Math.clamp(fraction, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    private static double nearSpeakerWeight(double distance, double nearestDistance) {
+        return 1.0 - smoothStep((distance - nearestDistance) / NEAR_SPEAKER_DISTANCE_SPREAD);
+    }
+
+    private static double powerGainScale(double power, double peak, double budget) {
+        double limit = peak * budget;
+        return power > limit * limit ? limit / Math.sqrt(power) : 1.0;
+    }
+
+    private static double rearGain(Vec3 emissionPoint, ListenerState listener) {
+        double dx = emissionPoint.x - listener.x;
+        double dy = emissionPoint.y - listener.y;
+        double dz = emissionPoint.z - listener.z;
+        double forwardProjection = dx * listener.lookX + dy * listener.lookY + dz * listener.lookZ;
+        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double rearWeight = Math.clamp(-forwardProjection / Math.max(1.0, distance), 0.0, 1.0);
+        return 1.0 + rearWeight * (MAX_REAR_GAIN - 1.0);
+    }
+
+    private static float cabinetLowGain(Vec3 center, Vec3 emissionPoint, ListenerState listener) {
+        double frontX = emissionPoint.x - center.x;
+        double frontZ = emissionPoint.z - center.z;
+        double dx = listener.x - center.x;
+        double dz = listener.z - center.z;
+        double projection = (frontX * dx + frontZ * dz) / (Math.abs(frontX) + Math.abs(frontZ));
+        double coverage = Math.clamp(projection / Math.max(1.0, Math.sqrt(dx * dx + dz * dz)), 0.0, 1.0);
+        return (float) (1.0 - CABINET_FRONT_LOW_CUT * coverage * coverage);
     }
 
     public static void setSpeakerResolver(Function<String, List<ClientSpeaker>> resolver) {
@@ -228,6 +280,10 @@ public final class SpatialAudioEngine {
             byte[] monoPcm) {
     }
 
+    private record SpeakerPlayback(ClientSpeaker speaker, Vec3 center, Vec3 emissionPoint,
+                                   double distance, double gain, float lowGain, float highGain) {
+    }
+
     private static final class StreamQueue {
         final String key;
         final ArrayDeque<AudioPacket> pending = new ArrayDeque<>(64);
@@ -283,26 +339,28 @@ public final class SpatialAudioEngine {
         final UUID speakerId;
         final int sourceId;
         final int[] bufferPool;
+        final SpeakerPcmFilter pcmFilter;
         final ArrayDeque<Integer> freeBuffers = new ArrayDeque<>(BUFFER_POOL_SIZE);
         final ArrayDeque<Integer> queuedChunkSamples = new ArrayDeque<>(BUFFER_POOL_SIZE);
         SpeakerChannel channel;
         int queuedSamples;
         int targetPrebuffer;
         float lastGain;
+        float lowGain = 1.0f;
+        float highGain = 1.0f;
         boolean started;
         boolean physicsApplied;
-        boolean physicsRedirected;
-        Vec3 physicsPos;
         long lastPhysicsMs;
         float lastPhysListenerX;
         float lastPhysListenerY;
         float lastPhysListenerZ;
-        Vec3 lastPhysOrigin;
+        Vec3 lastPhysCenter;
 
         SpeakerSource(UUID speakerId, int sourceId, int[] bufferPool, SpeakerChannel channel, int targetPrebuffer) {
             this.speakerId = speakerId;
             this.sourceId = sourceId;
             this.bufferPool = bufferPool;
+            this.pcmFilter = new SpeakerPcmFilter(speakerId);
             this.channel = channel;
             this.targetPrebuffer = targetPrebuffer;
             for (int b : bufferPool) {
@@ -372,6 +430,7 @@ public final class SpatialAudioEngine {
         final int maxQueuedBuffers;
         final Map<UUID, SpeakerSource> sources = new HashMap<>();
         final PcmAccumulator accumulator = new PcmAccumulator();
+        float phaseBlend;
         boolean paused;
         long activeEpoch;
         int sampleRate = 48000;
@@ -404,7 +463,9 @@ public final class SpatialAudioEngine {
         private long deviceHandle;
         private long contextHandle;
         private String openedDevice = "";
-        private boolean openedHrtf;
+        private boolean openedHrtfPreference;
+        private boolean hrtfActive;
+        private boolean stereoOutput;
         private long lastDeviceCheckMs;
         private long lastPhysicsConfigSyncMs;
         private long lastErrorLogMs;
@@ -415,6 +476,7 @@ public final class SpatialAudioEngine {
         private ByteBuffer stagingL;
         private ByteBuffer stagingR;
         private ByteBuffer stagingM;
+        private ByteBuffer stagingFiltered;
 
         @Override
         public void run() {
@@ -453,16 +515,19 @@ public final class SpatialAudioEngine {
             if (stagingL != null) { MemoryUtil.memFree(stagingL); stagingL = null; }
             if (stagingR != null) { MemoryUtil.memFree(stagingR); stagingR = null; }
             if (stagingM != null) { MemoryUtil.memFree(stagingM); stagingM = null; }
+            if (stagingFiltered != null) { MemoryUtil.memFree(stagingFiltered); stagingFiltered = null; }
         }
 
         private ByteBuffer stagePcm(ByteBuffer current, byte[] pcm, int alignedLen) {
+            return prepareStagingBuffer(current, alignedLen).put(pcm, 0, alignedLen).flip();
+        }
+
+        private ByteBuffer prepareStagingBuffer(ByteBuffer current, int alignedLen) {
             if (current == null || current.capacity() < alignedLen) {
                 if (current != null) MemoryUtil.memFree(current);
                 current = MemoryUtil.memAlloc(Math.max(alignedLen, 4096));
             }
-            current.clear();
-            current.put(pcm, 0, alignedLen).flip();
-            return current;
+            return current.clear();
         }
 
         private boolean ensureContext(ListenerState listener) {
@@ -471,9 +536,9 @@ public final class SpatialAudioEngine {
             if (contextHandle != 0L) {
                 if (now - lastDeviceCheckMs >= DEVICE_RECHECK_MS) {
                     lastDeviceCheckMs = now;
-                    if (!Objects.equals(openedDevice, listener.soundDevice) || openedHrtf != listener.hrtf) {
-                        LOGGER.info("MonoKit spatial OpenAL reopening context device='{}'->'{}' hrtf={}->{}",
-                                openedDevice, listener.soundDevice, openedHrtf, listener.hrtf);
+                    if (!Objects.equals(openedDevice, listener.soundDevice) || openedHrtfPreference != listener.hrtf) {
+                        LOGGER.info("MonoKit spatial OpenAL reopening context device='{}'->'{}' directionalAudio={}->{}",
+                                openedDevice, listener.soundDevice, openedHrtfPreference, listener.hrtf);
                         releaseAllStreams();
                         closeContext();
                     }
@@ -498,32 +563,7 @@ public final class SpatialAudioEngine {
             }
             long ctx;
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer attrs;
-                boolean hasHrtf = alcCaps.ALC_SOFT_HRTF;
-                boolean hasEfx = alcCaps.ALC_EXT_EFX;
-                if (hasHrtf && hasEfx) {
-                    attrs = stack.ints(
-                            ALC11.ALC_MONO_SOURCES, 128,
-                            EXTEfx.ALC_MAX_AUXILIARY_SENDS, 4,
-                            SOFTHRTF.ALC_HRTF_SOFT, listener.hrtf ? ALC10.ALC_TRUE : SOFTHRTF.ALC_DONT_CARE_SOFT,
-                            0
-                    );
-                } else if (hasEfx) {
-                    attrs = stack.ints(
-                            ALC11.ALC_MONO_SOURCES, 128,
-                            EXTEfx.ALC_MAX_AUXILIARY_SENDS, 4,
-                            0
-                    );
-                } else if (hasHrtf) {
-                    attrs = stack.ints(
-                            ALC11.ALC_MONO_SOURCES, 128,
-                            SOFTHRTF.ALC_HRTF_SOFT, listener.hrtf ? ALC10.ALC_TRUE : SOFTHRTF.ALC_DONT_CARE_SOFT,
-                            0
-                    );
-                } else {
-                    attrs = stack.ints(ALC11.ALC_MONO_SOURCES, 128, 0);
-                }
-                ctx = ALC10.alcCreateContext(dev, attrs);
+                ctx = ALC10.alcCreateContext(dev, contextAttributes(stack, alcCaps, listener.hrtf));
             }
             if (ctx == 0L) {
                 ALC10.alcCloseDevice(dev);
@@ -534,29 +574,68 @@ public final class SpatialAudioEngine {
                 ALC10.alcCloseDevice(dev);
                 return false;
             }
-            try {
-                AL.getCapabilities();
-            } catch (IllegalStateException missingCaps) {
-                AL.createCapabilities(alcCaps);
-            }
-            AL10.alDistanceModel(AL11.AL_INVERSE_DISTANCE_CLAMPED);
-            AL10.alGetError();
             deviceHandle = dev;
             contextHandle = ctx;
+            int outputMode = configureOutput(dev, alcCaps, listener.hrtf);
+            AL.createCapabilities(alcCaps);
+            AL10.alDistanceModel(AL10.AL_NONE);
+            AL10.alGetError();
             openedDevice = req;
-            openedHrtf = listener.hrtf;
+            openedHrtfPreference = listener.hrtf;
             SoundPhysicsBridge.onContextCreated();
             lastPhysicsConfigSyncMs = System.currentTimeMillis();
             String devName = ALC10.alcGetString(dev, ALC10.ALC_DEVICE_SPECIFIER);
-            LOGGER.info("MonoKit spatial OpenAL context initialized on device={} hrtf={} efx={}", devName, listener.hrtf, alcCaps.ALC_EXT_EFX);
+            LOGGER.info("MonoKit spatial OpenAL context initialized on device={} outputMode={} hrtfActive={} efx={}",
+                    devName, outputMode, hrtfActive, alcCaps.ALC_EXT_EFX);
             return true;
+        }
+
+        private static IntBuffer contextAttributes(MemoryStack stack, ALCCapabilities caps, boolean requestHrtf) {
+            IntBuffer attrs = stack.mallocInt(9);
+            attrs.put(ALC11.ALC_MONO_SOURCES).put(128);
+            if (caps.ALC_EXT_EFX) {
+                attrs.put(EXTEfx.ALC_MAX_AUXILIARY_SENDS).put(4);
+            }
+            if (caps.ALC_SOFT_HRTF) {
+                attrs.put(SOFTHRTF.ALC_HRTF_SOFT).put(requestHrtf ? ALC10.ALC_TRUE : SOFTHRTF.ALC_DONT_CARE_SOFT);
+            }
+            if (caps.ALC_SOFT_output_limiter) {
+                attrs.put(SOFTOutputLimiter.ALC_OUTPUT_LIMITER_SOFT).put(ALC10.ALC_TRUE);
+            }
+            return attrs.put(0).flip();
+        }
+
+        private int configureOutput(long device, ALCCapabilities caps, boolean hrtfRequested) {
+            int mode = caps.ALC_SOFT_output_mode
+                    ? ALC10.alcGetInteger(device, SOFTOutputMode.ALC_OUTPUT_MODE_SOFT) : SOFTOutputMode.ALC_ANY_SOFT;
+            hrtfActive = caps.ALC_SOFT_HRTF && ALC10.alcGetInteger(device, SOFTHRTF.ALC_HRTF_SOFT) == ALC10.ALC_TRUE;
+            if (caps.ALC_SOFT_HRTF && !hrtfRequested && !hrtfActive
+                    && (mode == SOFTOutputMode.ALC_STEREO_BASIC_SOFT || mode == SOFTOutputMode.ALC_STEREO_SOFT)) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    if (SOFTHRTF.alcResetDeviceSOFT(device, contextAttributes(stack, caps, true))) {
+                        hrtfActive = ALC10.alcGetInteger(device, SOFTHRTF.ALC_HRTF_SOFT) == ALC10.ALC_TRUE;
+                        mode = ALC10.alcGetInteger(device, SOFTOutputMode.ALC_OUTPUT_MODE_SOFT);
+                    } else {
+                        LOGGER.debug("MonoKit could not enable HRTF on the stereo device (ALC error {})", ALC10.alcGetError(device));
+                    }
+                }
+            }
+            stereoOutput = hrtfActive || switch (mode) {
+                case SOFTOutputMode.ALC_STEREO_SOFT, SOFTOutputMode.ALC_STEREO_BASIC_SOFT,
+                        SOFTOutputMode.ALC_STEREO_UHJ_SOFT, SOFTOutputMode.ALC_STEREO_HRTF_SOFT -> true;
+                default -> false;
+            };
+            return mode;
         }
 
         private void closeContext() {
             SoundPhysicsBridge.onContextClosed();
+            hrtfActive = false;
+            stereoOutput = false;
             if (contextHandle != 0L) {
                 try {
                     EXTThreadLocalContext.alcSetThreadContext(0L);
+                    AL.setCurrentThread(null);
                 } catch (Throwable ignored) {
                 }
                 try {
@@ -598,7 +677,7 @@ public final class SpatialAudioEngine {
                 ActiveStream stream = activeStreams.computeIfAbsent(streamKey, ActiveStream::new);
 
                 reclaimProcessedBuffers(stream);
-                List<ClientSpeaker> resolved = listener.active ? resolveNearestEnabledSpeakers(streamKey, listener) : List.of();
+                List<SpeakerPlayback> resolved = listener.active ? resolveSpeakerPlayback(streamKey, listener) : List.of();
                 syncSpeakerSources(stream, resolved, listener);
 
                 AudioPacket pkt;
@@ -615,44 +694,58 @@ public final class SpatialAudioEngine {
             }
         }
 
-        private List<ClientSpeaker> resolveNearestEnabledSpeakers(String streamKey, ListenerState listener) {
+        private List<SpeakerPlayback> resolveSpeakerPlayback(String streamKey, ListenerState listener) {
             List<ClientSpeaker> candidates = speakerResolver.apply(streamKey);
             if (candidates == null || candidates.isEmpty()) return List.of();
-            var filtered = new ArrayList<ClientSpeaker>(candidates.size());
+            var filtered = new ArrayList<SpeakerPlayback>(candidates.size());
+            float makeup = hrtfActive ? HRTF_MAKEUP_BOOST : STEREO_MAKEUP_BOOST;
             for (var sp : candidates) {
                 if (!sp.enabled()) continue;
-                Vec3 origin = sp.acousticOrigin();
-                double dx = origin.x - listener.x;
-                double dy = origin.y - listener.y;
-                double dz = origin.z - listener.z;
+                Vec3 center = sp.acousticOrigin();
                 double maxRange = sp.maxDistance() + 16.0;
-                if (dx * dx + dy * dy + dz * dz <= maxRange * maxRange) {
-                    filtered.add(sp);
-                }
+                double distanceSquared = center.distanceToSqr(listener.x, listener.y, listener.z);
+                if (distanceSquared > maxRange * maxRange) continue;
+                double distance = Math.sqrt(distanceSquared);
+                Vec3 emissionPoint = sp.emissionPoint(center);
+                double rearCompensation = stereoOutput ? rearGain(emissionPoint, listener) : 1.0;
+                double gain = sp.gain() * makeup * distanceGain(distance, sp.maxDistance()) * rearCompensation;
+                float lowGain = cabinetLowGain(center, emissionPoint, listener);
+                float highGain = hrtfActive ? (float) (1.0 / (rearCompensation * Math.sqrt(rearCompensation))) : 1.0f;
+                filtered.add(new SpeakerPlayback(sp, center, emissionPoint, distance, Math.min(gain, MAX_SOURCE_GAIN), lowGain, highGain));
             }
             if (filtered.size() > MAX_SOURCES_PER_STREAM) {
-                filtered.sort(Comparator.comparingDouble(sp -> {
-                    Vec3 o = sp.acousticOrigin();
-                    double dx = o.x - listener.x;
-                    double dy = o.y - listener.y;
-                    double dz = o.z - listener.z;
-                    return dx * dx + dy * dy + dz * dz;
-                }));
+                filtered.sort(Comparator.comparingDouble(SpeakerPlayback::distance));
                 return filtered.subList(0, MAX_SOURCES_PER_STREAM);
             }
             return filtered;
         }
 
-        private void syncSpeakerSources(ActiveStream stream, List<ClientSpeaker> activeList, ListenerState listener) {
-            int leftCount = 0, rightCount = 0, monoCount = 0;
+        private void syncSpeakerSources(ActiveStream stream, List<SpeakerPlayback> activeList, ListenerState listener) {
+            double nearestDistance = Double.POSITIVE_INFINITY;
+            double gainPower = 0.0;
+            double peakGain = 0.0;
             Set<UUID> keepIds = new HashSet<>(Math.max(4, activeList.size() * 2));
-            for (var sp : activeList) {
-                keepIds.add(sp.id());
-                switch (sp.channel()) {
-                    case LEFT -> leftCount++;
-                    case RIGHT -> rightCount++;
-                    case MONO -> monoCount++;
+            for (var playback : activeList) {
+                keepIds.add(playback.speaker().id());
+                double gain = playback.gain();
+                gainPower += gain * gain;
+                peakGain = Math.max(peakGain, gain);
+                if (gain > 0.0) nearestDistance = Math.min(nearestDistance, playback.distance());
+            }
+            double ambientScale = powerGainScale(gainPower, peakGain, AMBIENT_GAIN_BUDGET);
+            double focusRatio = nearestDistance / FOCUS_DISTANCE_SCALE;
+            double focusRatioSquared = focusRatio * focusRatio;
+            double nearFocus = 1.0 / (1.0 + focusRatioSquared * focusRatioSquared);
+            double nearbyScale = 1.0;
+            if (nearFocus > 0.0) {
+                double nearbyPower = 0.0;
+                double nearbyPeak = 0.0;
+                for (var playback : activeList) {
+                    double weightedGain = playback.gain() * nearSpeakerWeight(playback.distance(), nearestDistance);
+                    nearbyPower += weightedGain * weightedGain;
+                    nearbyPeak = Math.max(nearbyPeak, weightedGain);
                 }
+                nearbyScale = powerGainScale(nearbyPower, nearbyPeak, NEAR_SPEAKER_GAIN_BUDGET);
             }
 
             var it = stream.sources.entrySet().iterator();
@@ -669,7 +762,10 @@ public final class SpatialAudioEngine {
                     ? Math.clamp(refQueued, stream.basePrebuffer, stream.maxQueuedBuffers - 2)
                     : stream.basePrebuffer;
 
-            for (var sp : activeList) {
+            float strongestGain = 0.0f;
+            float secondGain = 0.0f;
+            for (var playback : activeList) {
+                var sp = playback.speaker();
                 SpeakerSource src = stream.sources.get(sp.id());
                 if (src == null) {
                     int id = AL10.alGenSources();
@@ -705,13 +801,23 @@ public final class SpatialAudioEngine {
                     src.targetPrebuffer = joinTarget;
                 }
 
-                int channelCount = switch (sp.channel()) {
-                    case LEFT -> leftCount;
-                    case RIGHT -> rightCount;
-                    case MONO -> monoCount;
-                };
-                updateSpeakerSourceSpatial(src, sp, listener, channelCount, stream.isMic);
+                double mixScale = ambientScale;
+                if (nearFocus > 0.0) {
+                    double nearbyWeight = nearSpeakerWeight(playback.distance(), nearestDistance);
+                    double focusedScale = nearbyScale * nearbyWeight + ambientScale * DISTANT_SPEAKER_MIX * (1.0 - nearbyWeight);
+                    mixScale += nearFocus * (focusedScale - ambientScale);
+                }
+                float gain = (float) (playback.gain() * mixScale);
+                updateSpeakerSourceSpatial(src, playback, listener, gain, stream.isMic);
+                if (gain > strongestGain) {
+                    secondGain = strongestGain;
+                    strongestGain = gain;
+                } else {
+                    secondGain = Math.max(secondGain, gain);
+                }
             }
+            stream.phaseBlend = strongestGain > 0.0f
+                    ? (float) (MAX_PHASE_BLEND * smoothStep((secondGain / strongestGain - 0.25) / 0.40)) : 0.0f;
             checkAlError("syncSpeakerSources");
         }
 
@@ -726,55 +832,26 @@ public final class SpatialAudioEngine {
             return maxQueued;
         }
 
-        private void updateSpeakerSourceSpatial(SpeakerSource src, ClientSpeaker sp, ListenerState listener, int sameChannelCount, boolean isMic) {
+        private void updateSpeakerSourceSpatial(SpeakerSource src, SpeakerPlayback playback, ListenerState listener, float gain, boolean isMic) {
             int id = src.sourceId;
-            Vec3 origin = sp.acousticOrigin();
-            Vec3 dir = sp.facingVector();
-            double dx = origin.x - listener.x;
-            double dy = origin.y - listener.y;
-            double dz = origin.z - listener.z;
-            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            double maxDist = sp.maxDistance();
-            double fadeStart = maxDist * 0.80;
-            float tailFade;
-            if (dist >= maxDist) {
-                tailFade = 0.0f;
-            } else if (dist > fadeStart) {
-                double t = (dist - fadeStart) / Math.max(0.001, maxDist - fadeStart);
-                tailFade = (float) (0.5 * (1.0 + Math.cos(Math.PI * t)));
-            } else {
-                tailFade = 1.0f;
-            }
-            float headroom = (float) (1.0 / Math.pow(Math.max(1, sameChannelCount), 0.15));
-            float makeup = listener.hrtf ? HRTF_MAKEUP_BOOST : STEREO_MAKEUP_BOOST;
-            float gain = (float) Math.clamp(sp.gain() * makeup * tailFade * headroom, 0.0, MAX_SOURCE_GAIN);
             src.lastGain = gain;
+            src.lowGain = playback.lowGain();
+            src.highGain = playback.highGain();
 
-            updateSoundPhysics(src, sp, origin, dir, listener, isMic);
+            updateSoundPhysics(src, playback.center(), listener, isMic);
 
-            Vec3 renderPos = src.physicsPos != null ? src.physicsPos : origin;
-            float outerConeGain = src.physicsRedirected ? Math.max(sp.outerConeGain(), 0.85f) : sp.outerConeGain();
-
-            AL10.alSource3f(id, AL10.AL_POSITION, (float) renderPos.x, (float) renderPos.y, (float) renderPos.z);
-            AL10.alSource3f(id, AL10.AL_DIRECTION, (float) dir.x, (float) dir.y, (float) dir.z);
-            AL10.alSourcef(id, AL10.AL_REFERENCE_DISTANCE, (float) Math.min(sp.referenceDistance(), maxDist * 0.65));
-            AL10.alSourcef(id, AL10.AL_MAX_DISTANCE, (float) maxDist);
-            AL10.alSourcef(id, AL10.AL_ROLLOFF_FACTOR, ROLLOFF_FACTOR);
-            AL10.alSourcef(id, AL10.AL_CONE_INNER_ANGLE, sp.innerConeAngle());
-            AL10.alSourcef(id, AL10.AL_CONE_OUTER_ANGLE, sp.outerConeAngle());
-            AL10.alSourcef(id, AL10.AL_CONE_OUTER_GAIN, outerConeGain);
+            Vec3 emissionPoint = playback.emissionPoint();
+            AL10.alSource3f(id, AL10.AL_POSITION, (float) emissionPoint.x, (float) emissionPoint.y, (float) emissionPoint.z);
             AL10.alSourcef(id, AL10.AL_MIN_GAIN, 0.0f);
             AL10.alSourcef(id, AL10.AL_MAX_GAIN, MAX_SOURCE_GAIN);
             AL10.alSourcef(id, AL10.AL_GAIN, gain);
         }
 
-        private void updateSoundPhysics(SpeakerSource src, ClientSpeaker sp, Vec3 origin, Vec3 dir, ListenerState listener, boolean isMic) {
+        private void updateSoundPhysics(SpeakerSource src, Vec3 center, ListenerState listener, boolean isMic) {
             if (!SoundPhysicsBridge.isActive()) {
                 if (src.physicsApplied) {
                     SoundPhysicsBridge.resetSource(src.sourceId);
                     src.physicsApplied = false;
-                    src.physicsRedirected = false;
-                    src.physicsPos = null;
                 }
                 return;
             }
@@ -783,26 +860,18 @@ public final class SpatialAudioEngine {
             double ldy = listener.y - src.lastPhysListenerY;
             double ldz = listener.z - src.lastPhysListenerZ;
             boolean moved = (ldx * ldx + ldy * ldy + ldz * ldz) >= PHYSICS_MOVE_THRESHOLD_SQ;
-            boolean originChanged = src.lastPhysOrigin == null || src.lastPhysOrigin.distanceToSqr(origin) >= 0.04;
+            boolean originChanged = src.lastPhysCenter == null || src.lastPhysCenter.distanceToSqr(center) >= 0.04;
             if (src.physicsApplied && !moved && !originChanged && (now - src.lastPhysicsMs) < PHYSICS_UPDATE_INTERVAL_MS) {
                 return;
             }
-            double frontOffset = (sp.kind() != null && sp.kind().isRoomSpeaker()) ? 0.42 : 0.56;
-            Vec3 rayOrigin = new Vec3(origin.x + dir.x * frontOffset, origin.y + dir.y * frontOffset, origin.z + dir.z * frontOffset);
-            Vec3 redirected = SoundPhysicsBridge.processSource(src.sourceId, rayOrigin.x, rayOrigin.y, rayOrigin.z, isMic);
+            SoundPhysicsBridge.processSource(src.sourceId, center.x, center.y, center.z, isMic);
+            SoundPhysicsBridge.clearDirectOcclusion(src.sourceId);
             src.lastPhysicsMs = now;
             src.lastPhysListenerX = listener.x;
             src.lastPhysListenerY = listener.y;
             src.lastPhysListenerZ = listener.z;
-            src.lastPhysOrigin = origin;
+            src.lastPhysCenter = center;
             src.physicsApplied = true;
-            if (redirected != null) {
-                src.physicsPos = redirected;
-                src.physicsRedirected = redirected.distanceToSqr(rayOrigin) > 0.56;
-            } else {
-                src.physicsPos = null;
-                src.physicsRedirected = false;
-            }
         }
 
         private void handlePacket(ActiveStream stream, StreamQueue queue, AudioPacket pkt) {
@@ -887,33 +956,42 @@ public final class SpatialAudioEngine {
             for (var src : stream.sources.values()) {
                 int alQueued = AL10.alGetSourcei(src.sourceId, AL10.AL_BUFFERS_QUEUED);
                 if (alQueued >= stream.maxQueuedBuffers || src.freeBuffers.isEmpty()) {
+                    src.pcmFilter.reset();
                     stream.skippedFullChunks++;
                     continue;
                 }
-                ByteBuffer staged = switch (src.channel) {
-                    case LEFT -> {
-                        if (bufL == null && pkt.leftPcm != null && pkt.leftPcm.length >= 2) {
-                            stagingL = stagePcm(stagingL, pkt.leftPcm, pkt.leftPcm.length & ~1);
-                            bufL = stagingL;
-                        }
-                        yield bufL;
-                    }
-                    case RIGHT -> {
-                        if (bufR == null && pkt.rightPcm != null && pkt.rightPcm.length >= 2) {
-                            stagingR = stagePcm(stagingR, pkt.rightPcm, pkt.rightPcm.length & ~1);
-                            bufR = stagingR;
-                        }
-                        yield bufR;
-                    }
-                    case MONO -> {
-                        if (bufM == null && pkt.monoPcm != null && pkt.monoPcm.length >= 2) {
-                            stagingM = stagePcm(stagingM, pkt.monoPcm, pkt.monoPcm.length & ~1);
-                            bufM = stagingM;
-                        }
-                        yield bufM;
-                    }
+                byte[] pcm = switch (src.channel) {
+                    case LEFT -> pkt.leftPcm;
+                    case RIGHT -> pkt.rightPcm;
+                    case MONO -> pkt.monoPcm;
                 };
-                if (staged == null) continue;
+                if (pcm == null || pcm.length < 2) {
+                    src.pcmFilter.reset();
+                    continue;
+                }
+                int length = pcm.length & ~1;
+                ByteBuffer staged;
+                if (src.pcmFilter.shouldProcess(stream.phaseBlend, src.lowGain, src.highGain)) {
+                    stagingFiltered = prepareStagingBuffer(stagingFiltered, length).order(ByteOrder.LITTLE_ENDIAN);
+                    src.pcmFilter.write(pcm, length, rate, stream.phaseBlend, src.lowGain, src.highGain, stagingFiltered);
+                    staged = stagingFiltered.flip();
+                } else {
+                    src.pcmFilter.reset();
+                    staged = switch (src.channel) {
+                        case LEFT -> {
+                            if (bufL == null) bufL = stagingL = stagePcm(stagingL, pcm, length);
+                            yield bufL;
+                        }
+                        case RIGHT -> {
+                            if (bufR == null) bufR = stagingR = stagePcm(stagingR, pcm, length);
+                            yield bufR;
+                        }
+                        case MONO -> {
+                            if (bufM == null) bufM = stagingM = stagePcm(stagingM, pcm, length);
+                            yield bufM;
+                        }
+                    };
+                }
                 int bufId = src.freeBuffers.pollFirst();
                 staged.rewind();
                 AL10.alBufferData(bufId, AL10.AL_FORMAT_MONO16, staged, rate);
@@ -966,6 +1044,7 @@ public final class SpatialAudioEngine {
                     AL10.alSourceRewind(src.sourceId);
                     src.queuedSamples = 0;
                     src.queuedChunkSamples.clear();
+                    src.pcmFilter.reset();
                     src.started = false;
                     src.targetPrebuffer = stream.basePrebuffer;
                     if (!stream.paused) {
@@ -1007,6 +1086,7 @@ public final class SpatialAudioEngine {
             resetFreePool(src);
             src.queuedSamples = 0;
             src.queuedChunkSamples.clear();
+            src.pcmFilter.reset();
             src.started = false;
             src.targetPrebuffer = basePrebuffer;
         }
