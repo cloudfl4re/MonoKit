@@ -7,25 +7,31 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 
 public final class ClientConnection {
-    private static ClientUdp current;
+    private static ClientTransport current;
 
     private ClientConnection() {}
 
     public static boolean open(SessionPayload session) {
-        String host = session.host();
-        if (host.isBlank()) {
+        String host = session.host() == null ? "" : session.host();
+        if (session.udpEnabled() && session.port() > 0 && host.isBlank()) {
             var connection = Minecraft.getInstance().getConnection();
-            if (connection == null || !(connection.getConnection().getRemoteAddress() instanceof InetSocketAddress address)) return false;
-            host = address.getHostString();
+            if (connection != null && connection.getConnection().getRemoteAddress() instanceof InetSocketAddress address) {
+                host = address.getHostString();
+            } else if (!session.fallbackSupported()) {
+                return false;
+            }
         }
-        if (current != null && current.running() && current.matches(session, host)) return false;
+        if (current != null && current.running() && current.matches(session, host)) {
+            current.acceptSessionServerTime(session.serverTime());
+            return false;
+        }
         close();
-        current = new ClientUdp(session, host);
+        current = new ClientTransport(session, host);
         return true;
     }
 
     public static void subscribe(Set<UUID> ids) { if (current != null) current.subscribe(Set.copyOf(ids)); }
-    public static ClientUdp current() { return current; }
+    public static ClientTransport current() { return current; }
 
     public static void close() {
         if (current != null) current.close();

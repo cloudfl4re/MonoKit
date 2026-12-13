@@ -3,7 +3,6 @@ package dev.cloudfl4re.monokit.server;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.cloudfl4re.monokit.network.UdpServer;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import dev.cloudfl4re.monokit.service.FixtureManager;
 import dev.cloudfl4re.monokit.service.MicrophoneManager;
@@ -16,7 +15,7 @@ public final class ConsoleSnapshot {
 
     public String encode(ShowDocument document, FixtureManager fixtures, StageManager stages,
                          MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
-                         UdpServer udp, String webStatus, int udpPort) {
+                         SubscriptionManager subscriptions, String webStatus, int udpPort) {
         var result = new JsonObject();
         result.addProperty("type", "state");
         result.addProperty("version", 3);
@@ -106,13 +105,13 @@ public final class ConsoleSnapshot {
         });
         result.add("scenes", scenes);
         var clients = new JsonArray();
-        long now = System.currentTimeMillis();
-        udp.sessions().forEach(session -> {
+        subscriptions.viewerStatuses().forEach(status -> {
             var value = new JsonObject();
-            value.addProperty("id", session.playerId.toString());
-            value.addProperty("name", session.playerName);
-            value.addProperty("connected", session.connected(now));
-            value.addProperty("fixtures", session.updates.size());
+            value.addProperty("id", status.playerId().toString());
+            value.addProperty("name", status.playerName());
+            value.addProperty("connected", status.connected());
+            value.addProperty("transport", status.transport());
+            value.addProperty("fixtures", status.fixtures());
             clients.add(value);
         });
         result.add("clients", clients);

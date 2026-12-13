@@ -31,11 +31,14 @@ public final class ServerSettings {
         var uri = java.net.URI.create(endpoint);
         if (!("ws".equals(uri.getScheme()) || "wss".equals(uri.getScheme())) || uri.getHost() == null || !"/ws".equals(uri.getPath())) throw new IOException("websocket.public-url");
         String secret = resolveSecret(yaml.getString("websocket.secret", ""), secretFile);
+        boolean udpEnabled = yaml.getBoolean("udp.enabled", true);
         String publicHost = yaml.getString("udp.public-host", "");
         if (publicHost == null) publicHost = "";
+        int udpPort = udpEnabled ? bounded(yaml, "udp.port", 2300, 1024, 65535) : bounded(yaml, "udp.port", 0, 0, 65535);
+        int publicPort = udpEnabled ? bounded(yaml, "udp.public-port", 2300, 1, 65535) : bounded(yaml, "udp.public-port", 0, 0, 65535);
         return new Snapshot(bind, bounded(yaml, "websocket.port", 2500, 1024, 65535), endpoint,
-                yaml.getString("udp.bind", "0.0.0.0"), bounded(yaml, "udp.port", 2300, 1024, 65535),
-                publicHost.trim(), bounded(yaml, "udp.public-port", 2300, 1, 65535),
+                udpEnabled, yaml.getString("udp.bind", "0.0.0.0"), udpPort,
+                publicHost.trim(), publicPort,
                 bounded(yaml, "fixtures.view-range", 128, 16, 256), bounded(yaml, "fixtures.limit", 4096, 256, 4096),
                 secret);
     }
@@ -77,12 +80,18 @@ public final class ServerSettings {
         if (result < min || result > max) throw new IOException(key);
         return result;
     }
-    public record Snapshot(String webBind, int webPort, String wsEndpoint, String udpBind, int udpPort,
+    public record Snapshot(String webBind, int webPort, String wsEndpoint, boolean udpEnabled, String udpBind, int udpPort,
                            String advertisedHost, int advertisedPort, int viewRange, int fixtureLimit,
                            String wsSecret) {
         public Snapshot(String webBind, int webPort, String wsEndpoint, String udpBind, int udpPort,
+                        String advertisedHost, int advertisedPort, int viewRange, int fixtureLimit,
+                        String wsSecret) {
+            this(webBind, webPort, wsEndpoint, true, udpBind, udpPort, advertisedHost, advertisedPort, viewRange, fixtureLimit, wsSecret);
+        }
+
+        public Snapshot(String webBind, int webPort, String wsEndpoint, String udpBind, int udpPort,
                         String advertisedHost, int advertisedPort, int viewRange, int fixtureLimit) {
-            this(webBind, webPort, wsEndpoint, udpBind, udpPort, advertisedHost, advertisedPort, viewRange, fixtureLimit, "");
+            this(webBind, webPort, wsEndpoint, true, udpBind, udpPort, advertisedHost, advertisedPort, viewRange, fixtureLimit, "");
         }
     }
 }

@@ -1,13 +1,28 @@
+# WebSocket 控台服务配置。
 websocket:
+  # 本地监听地址；0.0.0.0 表示监听所有 IPv4 网卡，127.0.0.1 仅允许本机访问。修改需重启生效。
   bind: 0.0.0.0
+  # 本地 TCP 端口，取值范围 1024~65535。修改需重启生效。
   port: 2500
+  # 控台连接地址，必须使用 ws:// 或 wss:// 且路径为 /ws；如有公网映射可填写公网地址。
   public-url: ws://127.0.0.1:2500/ws
+  # 控台访问密钥；留空则首次启动自动生成 8 位短密钥并保存至 plugins/MonoKit/data/console-key.txt，最长 64 字符且不可含空白字符。
   secret: ""
+# 观众端灯光渲染传输配置（UDP 优先 + monokit:bridge 自动回退）。
 udp:
+  # 是否启用 UDP 优先通道，取值 true/false；设为 false 或端口未开放/握手超时时自动回退至 MC 原生通道（monokit:bridge）按 revision 增量同步。修改需重启生效。
+  enabled: true
+  # UDP 本地监听地址，支持本机 IP 或 0.0.0.0。修改需重启生效。
   bind: 0.0.0.0
+  # UDP 本地端口，取值范围 1024~65535（udp.enabled 为 false 时忽略）。修改需重启生效。
   port: 2300
+  # 客户端可达的公网域名或 IP，留空则沿用玩家连接的游戏服务器地址。重载后重新登录生效。
   public-host: ""
+  # 公网 UDP 端口，取值范围 1~65535；无端口映射时与 udp.port 保持一致（udp.enabled 为 false 时忽略）。
   public-port: 2300
+# 灯具管理与观众订阅限制。
 fixtures:
+  # 观众端灯具订阅距离（格），取值范围 16~256；不会强制加载区块。
   view-range: 128
+  # 灯具与桁架总数量上限，取值范围 256~4096。
   limit: 4096

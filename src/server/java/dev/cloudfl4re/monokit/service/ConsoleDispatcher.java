@@ -18,7 +18,7 @@ public final class ConsoleDispatcher {
     private static final Set<String> KNOWN_ERRORS = Set.of(
             "not_found", "invalid", "scene_limit",
             "stage_limit", "stage_duplicate", "stage_not_found",
-            "fixture_unbound", "stage_mismatch", "player_required", "denied");
+            "fixture_unbound", "stage_mismatch", "player_required", "denied", "udp_unavailable");
 
     private final FixtureManager fixtures;
     private final FixtureWorld world;

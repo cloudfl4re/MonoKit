@@ -64,13 +64,23 @@ public final class ServerRuntime implements AutoCloseable {
         microphones=new MicrophoneManager(document,fixtures,stages,items,voiceBridge,this::changed,(p,key) -> message(p,key));
         stages.setOnDeleteStage(microphones::unbindStage);
         for(var level:Bukkit.getWorlds())for(var chunk:level.getLoadedChunks())world.load(chunk);
-        udp=new UdpServer(settings.udpBind(),settings.udpPort(),error -> plugin.getLogger().severe(messages.text("udp_failed",error)));
+        UdpServer startedUdp = null;
+        if (settings.udpEnabled()) {
+            try {
+                startedUdp = new UdpServer(settings.udpBind(), settings.udpPort(), error -> plugin.getLogger().severe(messages.text("udp_failed", error)));
+            } catch (java.io.IOException exception) {
+                plugin.getLogger().warning(messages.text("udp_fallback", exception.getMessage()));
+            }
+        } else {
+            plugin.getLogger().info(messages.text("udp_disabled"));
+        }
+        udp = startedUdp;
         subscriptions=new SubscriptionManager(plugin,udp,fixtures,microphones);
         dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,microphones,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed);
         saves=new SaveCoordinator(storage,error -> plugin.getLogger().severe(messages.text("save_failed",error)));
         publish();
         web.start(java.nio.file.Path.of("lib/monokit"),settings,() -> published,this::enqueue,() -> settings.wsSecret(),error -> plugin.getLogger().severe(messages.text("gateway_failed",error)));
-        plugin.getLogger().info(messages.text("started",settings.webBind(),settings.webPort(),settings.udpPort(),settings.wsSecret()));
+        plugin.getLogger().info(messages.text("started",settings.webBind(),settings.webPort(),udpPortLabel(),settings.wsSecret()));
     }
     private void enqueue(String request,Consumer<String> reply){
         if(closed||!commands.offer(new Command(request,reply))){
@@ -93,10 +103,11 @@ public final class ServerRuntime implements AutoCloseable {
             consoleStorage.submit(sharedConsoles.encodePersisted());
         }
     }
-    private void publish(){published=snapshot.encode(document,fixtures,stages,microphones,sharedConsoles,udp,web.status(),settings.udpPort());}
+    private void publish(){published=snapshot.encode(document,fixtures,stages,microphones,sharedConsoles,subscriptions,web.status(),subscriptions.udpAvailable()?settings.udpPort():0);}
     public void changed(){dirty=true;}
     public void login(Player player){if(!closed)subscriptions.login(player,settings);}
     public void syncViewer(Player player, boolean directory){if(!closed)subscriptions.sync(player,settings,directory);}
+    public void requestBridgeFallback(Player player, boolean directory, long clientTime){if(!closed)subscriptions.requestBridgeFallback(player,settings,directory,clientTime);}
     public void logout(UUID id){microphones.releasePlayer(id);subscriptions.logout(id);}
     public FixtureItems items(){return items;}
     public FixtureManager fixtures(){return fixtures;}
@@ -108,11 +119,18 @@ public final class ServerRuntime implements AutoCloseable {
         var formatter=web.formatter();String text=messages.text(key,args);
         sender.sendMessage(formatter==null?text.replaceAll("<[^>]+>",""):formatter.legacy(text));
     }
+    private String udpPortLabel() {
+        return subscriptions.udpAvailable() ? String.valueOf(settings.udpPort()) : messages.text("udp_port_disabled");
+    }
     public void status(CommandSender sender){
-        var sessions = udp.sessions();
-        long now = System.currentTimeMillis();
-        long online = sessions.stream().filter(session -> session.connected(now)).count();
-        message(sender,"status",fixtures.all().size(),online + "/" + sessions.size(),web.status(),settings.udpPort());
+        var statuses = subscriptions.viewerStatuses();
+        long udpOnline = statuses.stream().filter(s -> "udp".equals(s.transport())).count();
+        long bridgeOnline = statuses.stream().filter(s -> "bridge".equals(s.transport())).count();
+        long online = udpOnline + bridgeOnline;
+        String audience = bridgeOnline > 0
+                ? online + "/" + statuses.size() + " (UDP " + udpOnline + ", MC " + bridgeOnline + ")"
+                : online + "/" + statuses.size();
+        message(sender,"status",fixtures.all().size(),audience,web.status(),udpPortLabel());
     }
     public void console(CommandSender sender){
         if(sender instanceof Player player&&player.getListeningPluginChannels().contains(dev.cloudfl4re.monokit.network.PluginWire.CHANNEL)){
@@ -131,7 +149,7 @@ public final class ServerRuntime implements AutoCloseable {
             var next=loaded;String failure=error;
             if(!closed)scheduler.execute(() -> {
                 if(closed)return;
-                if(next!=null){var old=settings;settings=new ServerSettings.Snapshot(old.webBind(),old.webPort(),next.wsEndpoint(),old.udpBind(),old.udpPort(),next.advertisedHost(),next.advertisedPort(),next.viewRange(),next.fixtureLimit(),next.wsSecret());message(sender,"reloaded");}
+                if(next!=null){var old=settings;settings=new ServerSettings.Snapshot(old.webBind(),old.webPort(),next.wsEndpoint(),old.udpEnabled(),old.udpBind(),old.udpPort(),next.advertisedHost(),next.advertisedPort(),next.viewRange(),next.fixtureLimit(),next.wsSecret());message(sender,"reloaded");}
                 else message(sender,"reload_failed",failure);
             });
         });
@@ -140,7 +158,7 @@ public final class ServerRuntime implements AutoCloseable {
         closed=true;
         consoleStorage.submit(sharedConsoles.encodePersisted());
         consoleStorage.close();
-        web.close();udp.close();commands.clear();microphones.close();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();
+        web.close();if(udp!=null)udp.close();commands.clear();microphones.close();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();
     }
     private record Command(String request,Consumer<String> reply){}
 }

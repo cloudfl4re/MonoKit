@@ -1,8 +1,11 @@
 {
   "message.monokit.wait_session": "渲染：等待会话",
   "message.monokit.wait_udp": "渲染：等待 UDP %s",
+  "message.monokit.wait_bridge": "渲染：切换至 MC 通道",
   "message.monokit.wait_fixtures": "渲染：同步中",
   "message.monokit.render_online": "渲染 %s/%s",
+  "message.monokit.render_online_udp": "渲染(UDP) %s/%s",
+  "message.monokit.render_online_bridge": "渲染(MC通道) %s/%s",
   "message.monokit.udp_disconnected": "MonoKit：渲染连接中断，请检查 UDP 网络。",
   "message.monokit.unavailable": "MonoKit 管理服务仅在专用服务端运行。",
   "itemGroup.monokit.main": "MonoKit",

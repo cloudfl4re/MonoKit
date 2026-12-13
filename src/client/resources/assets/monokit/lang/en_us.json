@@ -1,8 +1,11 @@
 {
   "message.monokit.wait_session": "Renderer: waiting for game session",
   "message.monokit.wait_udp": "Renderer: waiting for UDP reply from %s",
+  "message.monokit.wait_bridge": "Renderer: switching to MC bridge channel",
   "message.monokit.wait_fixtures": "Renderer: syncing fixture directory",
   "message.monokit.render_online": "Renderer connected · %s/%s fixtures synced",
+  "message.monokit.render_online_udp": "Renderer (UDP) · %s/%s fixtures synced",
+  "message.monokit.render_online_bridge": "Renderer (MC Bridge) · %s/%s fixtures synced",
   "message.monokit.udp_disconnected": "MonoKit: rendering disconnected. Check the UDP connection.",
   "message.monokit.unavailable": "MonoKit management requires a dedicated server.",
   "itemGroup.monokit.main": "MonoKit",

@@ -20,6 +20,7 @@ public final class UdpCodec {
     public static final byte HELLO_EXT = 4;
     public static final int RECORDS_PER_PACKET = 14;
     public static final int EXT_RECORDS_PER_PACKET = 10;
+    public static final int BRIDGE_RECORDS_PER_PACKET = 96;
     private static final int V1_RECORD_SIZE = 81;
     private static final int EXT_RECORD_SIZE = 106;
     private static final byte VERSION = 1;
@@ -191,6 +192,16 @@ public final class UdpCodec {
             return readV1(buffer, count);
         }
         return List.of();
+    }
+
+    public static List<RenderUpdate> readStatesExt(byte[] payload) {
+        if (payload == null || payload.length < 2) return List.of();
+        ByteBuffer buffer = ByteBuffer.wrap(payload);
+        int count = Short.toUnsignedInt(buffer.getShort());
+        if (count <= 0 || count > BRIDGE_RECORDS_PER_PACKET || payload.length != 2 + EXT_RECORD_SIZE * count) {
+            return List.of();
+        }
+        return readExtended(buffer, count);
     }
 
     private static List<RenderUpdate> readV1(ByteBuffer buffer, int count) {

@@ -13,6 +13,7 @@ import dev.cloudfl4re.monokit.model.SpeakerChannel;
 import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.network.BridgePayload;
 import dev.cloudfl4re.monokit.network.SessionPayload;
+import dev.cloudfl4re.monokit.network.UdpCodec;
 import dev.cloudfl4re.monokit.network.ViewerSyncPayload;
 import java.util.HashMap;
 import java.util.Set;
@@ -34,6 +35,7 @@ public final class ClientBridge {
     private static long speakerGeneration=-1;
     private static long micGeneration=-1;
     private static boolean directoryReady;
+    private static boolean fallbackRequested;
     private static int syncDelay;
     private static volatile Runnable consoleToggle;
     private static volatile Consumer<String> consoleEndpoint;
@@ -71,24 +73,60 @@ public final class ClientBridge {
         connection.send(new ServerboundCustomPayloadPacket(new MinecraftRegisterPayload(Set.of(BridgePayload.TYPE.id()))));
     }
     public static void tick() {
-        if (syncDelay > 0) { syncDelay--; return; }
         var minecraft = Minecraft.getInstance();
         var connection = minecraft.getConnection();
         if (minecraft.player == null || connection == null || minecraft.hasSingleplayerServer()) return;
-        var udp = ClientConnection.current();
-        boolean needsDirectory = udp == null || !udp.running() || !directoryReady;
-        if (!needsDirectory && udp.connected()) return;
-        syncDelay = needsDirectory ? 60 : 200;
+        var transport = ClientConnection.current();
+        if (transport == null || !transport.running()) {
+            if (syncDelay > 0) { syncDelay--; return; }
+            syncDelay = 60;
+            if (!connection.hasChannel(ViewerSyncPayload.TYPE)) return;
+            if (transport == null) register(connection.getConnection());
+            connection.send(new ServerboundCustomPayloadPacket(ViewerSyncPayload.sync(true)));
+            return;
+        }
+        boolean needsDirectory = !directoryReady;
+        if (transport.udpConnected()) {
+            fallbackRequested = false;
+            if (!needsDirectory) return;
+            if (syncDelay > 0) { syncDelay--; return; }
+            syncDelay = 60;
+            if (!connection.hasChannel(ViewerSyncPayload.TYPE)) return;
+            connection.send(new ServerboundCustomPayloadPacket(ViewerSyncPayload.sync(true)));
+            return;
+        }
+        if (transport.shouldUseFallbackNow()) {
+            boolean firstFallback = !fallbackRequested;
+            if (!firstFallback && syncDelay > 0) { syncDelay--; return; }
+            fallbackRequested = true;
+            syncDelay = (needsDirectory || !transport.bridgeActive()) ? 40 : 200;
+            if (!connection.hasChannel(ViewerSyncPayload.TYPE)) return;
+            connection.send(new ServerboundCustomPayloadPacket(
+                    ViewerSyncPayload.bridgeFallback(needsDirectory, Math.round(ClientTransport.smoothNowMs()))));
+            return;
+        }
+        if (!needsDirectory) return;
+        if (syncDelay > 0) { syncDelay--; return; }
+        syncDelay = 60;
         if (!connection.hasChannel(ViewerSyncPayload.TYPE)) return;
-        if (udp == null) register(connection.getConnection());
-        connection.send(new ServerboundCustomPayloadPacket(new ViewerSyncPayload(needsDirectory)));
+        connection.send(new ServerboundCustomPayloadPacket(ViewerSyncPayload.sync(true)));
     }
     public static String renderStatus() {
-        var udp = ClientConnection.current();
-        if (udp == null) return Component.translatable("message.monokit.wait_session").getString();
-        if (!udp.connected() || !udp.running()) return Component.translatable("message.monokit.wait_udp", udp.endpoint()).getString();
+        var transport = ClientConnection.current();
+        if (transport == null) return Component.translatable("message.monokit.wait_session").getString();
+        if (!transport.running()) return Component.translatable("message.monokit.wait_udp", transport.endpoint()).getString();
+        var mode = transport.mode();
+        if (mode == ClientTransport.Mode.CONNECTING) {
+            if (transport.shouldUseFallbackNow()) {
+                return Component.translatable("message.monokit.wait_bridge").getString();
+            }
+            return Component.translatable("message.monokit.wait_udp", transport.endpoint()).getString();
+        }
         if (!directoryReady) return Component.translatable("message.monokit.wait_fixtures").getString();
-        return Component.translatable("message.monokit.render_online", udp.states().size(), ClientFixtures.all().size()).getString();
+        String key = mode == ClientTransport.Mode.UDP
+                ? "message.monokit.render_online_udp"
+                : "message.monokit.render_online_bridge";
+        return Component.translatable(key, transport.states().size(), ClientFixtures.all().size()).getString();
     }
     public static String videoScreensJson() {
         return VideoPlayerAudioBridge.activeScreensJson();
@@ -112,13 +150,47 @@ public final class ClientBridge {
                 if(json.get("version").getAsInt()!=3)return;
                 var key=java.util.Base64.getDecoder().decode(json.get("key").getAsString());if(key.length!=32)return;
                 long sequence = json.has("lastClientSequence") ? json.get("lastClientSequence").getAsLong() : 0;
+                int port = json.get("port").getAsInt();
+                boolean udpEnabled = json.has("udpEnabled") && json.get("udpEnabled").isJsonPrimitive()
+                        ? json.get("udpEnabled").getAsBoolean()
+                        : port > 0;
+                boolean fallbackSupported = json.has("fallbackSupported") && json.get("fallbackSupported").isJsonPrimitive()
+                        && json.get("fallbackSupported").getAsBoolean();
+                long serverTime = json.has("serverTime") && json.get("serverTime").isJsonPrimitive()
+                        ? json.get("serverTime").getAsLong() : 0L;
                 var session = new SessionPayload(UUID.fromString(json.get("id").getAsString()), key,
-                        json.get("host").getAsString(), json.get("port").getAsInt(), sequence);
-                if (ClientConnection.open(session)) clearDirectory();
+                        json.get("host").getAsString(), port, sequence, udpEnabled, fallbackSupported, serverTime);
+                if (ClientConnection.open(session)) {
+                    fallbackRequested = false;
+                    clearDirectory();
+                }
                 String ws = json.get("ws").getAsString();
                 lastWsEndpoint = ws;
                 Consumer<String> endpoint = consoleEndpoint;
                 if (endpoint != null) endpoint.accept(ws);
+            }
+            case "states" -> {
+                var transport = ClientConnection.current();
+                if (transport == null || !json.has("data") || !json.get("data").isJsonPrimitive()) return;
+                long serverTime = json.has("time") && json.get("time").isJsonPrimitive()
+                        ? json.get("time").getAsLong() : 0L;
+                try {
+                    byte[] raw = java.util.Base64.getDecoder().decode(json.get("data").getAsString());
+                    var updates = UdpCodec.readStatesExt(raw);
+                    if (!updates.isEmpty()) {
+                        transport.acceptBridgeStates(updates, serverTime);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            case "clock" -> {
+                var transport = ClientConnection.current();
+                if (transport == null) return;
+                long serverTime = json.has("time") && json.get("time").isJsonPrimitive()
+                        ? json.get("time").getAsLong() : 0L;
+                long echo = json.has("echo") && json.get("echo").isJsonPrimitive()
+                        ? json.get("echo").getAsLong() : 0L;
+                transport.acceptBridgeClock(serverTime, echo);
             }
             case "fixtures" -> {
                 long batch=json.get("generation").getAsLong();
@@ -270,6 +342,7 @@ public final class ClientBridge {
         speakerGeneration = -1;
         micGeneration = -1;
         directoryReady = false;
+        fallbackRequested = false;
         syncDelay = 0;
     }
 }

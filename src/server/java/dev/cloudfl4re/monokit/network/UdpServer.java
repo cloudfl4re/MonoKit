@@ -55,6 +55,8 @@ public final class UdpServer implements AutoCloseable {
 
     public Collection<UdpSession> sessions() { return List.copyOf(sessions.values()); }
 
+    public boolean isClosed() { return closed; }
+
     private void receive() {
         byte[] buffer = new byte[UdpCodec.MAX_PACKET + 1];
         while (!closed) {
@@ -68,9 +70,14 @@ public final class UdpServer implements AutoCloseable {
                 var packet = UdpCodec.decode(bytes, session.key);
                 if (packet == null || (packet.type() != UdpCodec.HELLO && packet.type() != UdpCodec.HELLO_EXT)
                         || packet.sequence() <= session.clientSequence || packet.payload().length != 8) continue;
+                long now = System.currentTimeMillis();
+                boolean reconnected = !session.connected(now);
                 session.clientSequence = packet.sequence();
                 session.address = datagram.getSocketAddress();
-                session.lastSeen = System.currentTimeMillis();
+                session.lastSeen = now;
+                if (reconnected) {
+                    session.forceFull = true;
+                }
                 if (packet.type() == UdpCodec.HELLO_EXT && !session.extended) {
                     session.extended = true;
                     session.forceFull = true;

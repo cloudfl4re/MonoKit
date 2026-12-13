@@ -1,6 +1,6 @@
 # 通信协议
 
-适用于 Minecraft 1.21.1（Youer 服务端插件 + NeoForge 21.1.251 客户端）。控台使用 JSON WebSocket，观众端灯光状态使用认证 UDP，会话引导与设备目录通过 Minecraft 插件消息同步。
+适用于 Minecraft 1.21.1（Youer 服务端插件 + NeoForge 21.1.251 客户端）。控台使用 JSON WebSocket，观众端灯光状态采用 **UDP 优先 + MC 原生通道（`monokit:bridge`）自动回退**，会话引导与设备目录通过 Minecraft 插件消息同步。
 
 协议版本：JSON 管理报文 `1`，UDP 报文 `1`，Minecraft 会话报文 `3`。
 
@@ -52,14 +52,27 @@
 
 ## Minecraft 插件消息
 
-- 通道 `monokit:bridge`：客户端注册可选 `playToClient` JSON 载荷并在登录时上报支持。
-- 通道 `monokit:sync`：客户端按需请求重发会话（`0`）或周围设备目录（`1`）。
+- 通道 `monokit:bridge`：客户端注册可选 `playToClient` JSON 载荷并在登录时上报支持；承载会话引导、设备目录以及 UDP 不可达时的灯光状态增量回退（`states`）与时钟校准（`clock`）。
+- 通道 `monokit:sync`：客户端按需向服务端上报同步与回退请求：
+  - `0`（1 字节）：请求重发会话；
+  - `1`（1 字节）：请求重发会话与周围设备目录；
+  - `2`（1 字节或 `1 + 8` 字节大端客户端毫秒时间戳）：请求启用/维持 `monokit:bridge` 回退并校准时钟；
+  - `3`（1 字节或 `1 + 8` 字节大端客户端毫秒时间戳）：请求启用 `monokit:bridge` 回退、重发目录并校准时钟。
 
-会话下发示例（`udp.public-host` 留空时，客户端沿用当前游戏服务器地址）：
+会话下发示例（`udp.public-host` 留空时，客户端沿用当前游戏服务器地址；`udpEnabled` 为 `false` 时客户端直接走 `monokit:bridge`）：
 
 ```json
-{"type":"session","version":3,"id":"会话 UUID","key":"32 字节随机密钥的 Base64","host":"","port":2300,"ws":"ws://127.0.0.1:2500/ws","lastClientSequence":-1}
+{"type":"session","version":3,"id":"会话 UUID","key":"32 字节随机密钥的 Base64","host":"","port":2300,"udpEnabled":true,"fallbackSupported":true,"serverTime":1700000000000,"ws":"ws://127.0.0.1:2500/ws","lastClientSequence":-1}
 ```
+
+### `monokit:bridge` 自动回退同步
+
+- **UDP 优先**：服务端启用 UDP 且客户端在 2.5 秒内完成 UDP 握手时，灯光状态全部走认证 UDP 与独立时钟同步，`monokit:bridge` 不下发灯光渲染状态。
+- **自动回退**：当服务端未启用 UDP（`udp.enabled: false`）、UDP 端口绑定失败、客户端握手超时（2.5 秒或连续 ICMP 端口不可达）或运行中 UDP 超时（3 秒）时，客户端通过 `monokit:sync` 请求回退，服务端也在超过 3.5 秒未收到 UDP 心跳时自动激活回退，通过 `monokit:bridge` 按 `revision` 增量下发可见灯具的扩展二进制状态（每包最多 96 条、复用 106 字节扩展格式并 Base64 编码）：
+  ```json
+  {"type":"states","time":1700000000000,"data":"<Base64 of UdpCodec.statesExt>"}
+  ```
+- **时钟校准与无感切回**：回退模式下通过 `clock` 报文（`{"type":"clock","time":1700000000050,"echo":1700000000000}`）定期估算 RTT 并校准服务端时钟；若服务端开启了 UDP，客户端每 10 秒低频探测一次 UDP，一旦恢复立即无缝切回 UDP 并停止 `monokit:bridge` 状态推送。
 
 ## UDP 报文
 

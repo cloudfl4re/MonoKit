@@ -8,6 +8,7 @@ import dev.cloudfl4re.monokit.listener.PlayerListener;
 import dev.cloudfl4re.monokit.network.PluginWire;
 import dev.cloudfl4re.monokit.server.ServerRuntime;
 import dev.cloudfl4re.monokit.util.TaskScheduler;
+import java.nio.ByteBuffer;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -23,7 +24,13 @@ public final class MonoKit extends JavaPlugin {
             runtime=new ServerRuntime(this,scheduler,messages);
             getServer().getMessenger().registerIncomingPluginChannel(this, PluginWire.SYNC_CHANNEL,
                     (channel, player, data) -> {
-                        if (data.length == 1 && (data[0] == 0 || data[0] == 1)) runtime.syncViewer(player, data[0] == 1);
+                        if (data.length == 1 && (data[0] == PluginWire.SYNC_SESSION || data[0] == PluginWire.SYNC_DIRECTORY)) {
+                            runtime.syncViewer(player, data[0] == PluginWire.SYNC_DIRECTORY);
+                        } else if ((data.length == 1 || data.length == 9)
+                                && (data[0] == PluginWire.SYNC_BRIDGE_FALLBACK || data[0] == PluginWire.SYNC_BRIDGE_FALLBACK_DIRECTORY)) {
+                            long clientTime = data.length == 9 ? ByteBuffer.wrap(data, 1, 8).getLong() : 0L;
+                            runtime.requestBridgeFallback(player, data[0] == PluginWire.SYNC_BRIDGE_FALLBACK_DIRECTORY, clientTime);
+                        }
                     });
             getServer().getPluginManager().registerEvents(new FixtureListener(runtime,scheduler),this);
             getServer().getPluginManager().registerEvents(new PlayerListener(runtime,scheduler),this);

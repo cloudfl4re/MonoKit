@@ -28,7 +28,7 @@ public final class FixtureAnimation {
 
     public static void beginFrame() {
         FRAME_OUTPUTS.clear();
-        frameTime = ClientUdp.smoothNowMs();
+        frameTime = ClientTransport.smoothNowMs();
         long nowNanos = System.nanoTime();
         if (lastFrameNanos == 0L) {
             frameDeltaSec = 1.0 / 60.0;
@@ -46,7 +46,7 @@ public final class FixtureAnimation {
     public static EffectEvaluator.Output evaluate(UUID id) {
         var cached = FRAME_OUTPUTS.get(id);
         if (cached != null) return cached;
-        ClientUdp connection = ClientConnection.current();
+        var connection = ClientConnection.current();
         if (connection == null || id == null) return null;
         var received = connection.states().get(id);
         if (received == null) {
