@@ -15,8 +15,11 @@ import io.netty.channel.group.DefaultChannelGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
+import io.netty.handler.codec.compression.ZlibCodecFactory;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.websocketx.*;
+import io.netty.handler.codec.http.websocketx.extensions.WebSocketServerExtensionHandler;
+import io.netty.handler.codec.http.websocketx.extensions.compression.PerMessageDeflateServerExtensionHandshaker;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -58,7 +61,15 @@ public final class HttpGateway implements Gateway {
                     @Override
                     protected void initChannel(SocketChannel channel) {
                         channels.add(channel);
-                        channel.pipeline().addLast(new HttpServerCodec(), new HttpObjectAggregator(65536),
+                        channel.pipeline().addLast(
+                                new HttpServerCodec(),
+                                new HttpObjectAggregator(65536),
+                                new WebSocketServerExtensionHandler(new PerMessageDeflateServerExtensionHandshaker(
+                                        3,
+                                        ZlibCodecFactory.isSupportingWindowSizeAndMemLevel(),
+                                        PerMessageDeflateServerExtensionHandshaker.MAX_WINDOW_SIZE,
+                                        true,
+                                        true)),
                                 new ConnectionHandler(snapshot, commands, authSecret));
                     }
                 });
@@ -309,7 +320,7 @@ public final class HttpGateway implements Gateway {
                         || !host.equalsIgnoreCase(source.getRawAuthority()))) || channels.size() > 128) {
                     context.close(); return;
                 }
-                var factory = new WebSocketServerHandshakerFactory("ws://" + host + "/ws", null, false, 262144);
+                var factory = new WebSocketServerHandshakerFactory("ws://" + host + "/ws", null, true, 262144);
                 handshaker = factory.newHandshaker(request);
                 if (handshaker == null) {
                     WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(context.channel());

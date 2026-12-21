@@ -147,6 +147,12 @@ final class ConsoleData {
         if (fixtures.isEmpty()) return List.of();
         var results = new ArrayList<Nearby>();
         for (var player : players) {
+            if (!Double.isFinite(player.x()) || !Double.isFinite(player.y()) || !Double.isFinite(player.z())) {
+                if (fixtures.stream().anyMatch(f -> player.dimension().isEmpty() || player.dimension().equals(f.dimension()))) {
+                    results.add(new Nearby(player.id(), Double.NaN));
+                }
+                continue;
+            }
             double distance = Double.POSITIVE_INFINITY;
             for (var f : fixtures) {
                 if (!player.dimension().equals(f.dimension())) continue;

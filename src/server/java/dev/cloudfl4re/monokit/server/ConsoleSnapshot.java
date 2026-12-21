@@ -10,7 +10,9 @@ import dev.cloudfl4re.monokit.service.PyroBridgeClient;
 import dev.cloudfl4re.monokit.service.SharedConsoleRegistry;
 import dev.cloudfl4re.monokit.service.StageManager;
 import dev.cloudfl4re.monokit.show.ShowManager;
+import java.util.Comparator;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 
 public final class ConsoleSnapshot {
     private final Gson gson = new Gson();
@@ -135,16 +137,16 @@ public final class ConsoleSnapshot {
         result.add("clients", clients);
         var players = new JsonArray();
         if (Bukkit.getServer() != null) {
-            for (var player : Bukkit.getOnlinePlayers()) {
-                var loc = player.getLocation();
+            var online = Bukkit.getOnlinePlayers().stream()
+                    .sorted(Comparator.comparing(Player::getName, String.CASE_INSENSITIVE_ORDER)
+                            .thenComparing(Player::getName))
+                    .toList();
+            for (var player : online) {
                 var world = player.getWorld();
                 if (world == null) continue;
                 var value = new JsonObject();
                 value.addProperty("id", player.getName());
                 value.addProperty("dimension", world.getKey().toString());
-                value.addProperty("x", round3(loc.getX()));
-                value.addProperty("y", round3(loc.getY()));
-                value.addProperty("z", round3(loc.getZ()));
                 players.add(value);
             }
         }
@@ -156,9 +158,5 @@ public final class ConsoleSnapshot {
         result.addProperty("sharedSessionCount", sharedConsoles.activeSessionCount());
         result.add("sharedConsoles", sharedConsoles.toJsonArray());
         return result.toString();
-    }
-
-    private static double round3(double v) {
-        return Math.round(v * 1000.0) / 1000.0;
     }
 }

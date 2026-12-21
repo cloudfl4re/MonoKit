@@ -84,7 +84,7 @@ final class ConsoleLightingPanel {
             var label = ui.text(group, "", 324, rowY + 7, 84, 20, .78f, SECONDARY, Align.right);
             ui.bind(() -> {
                 var distance = distances.get(player.id());
-                setText(label, distance == null ? "--" : DISTANCE.apply(distance));
+                setText(label, (distance == null || !Double.isFinite(distance)) ? "--" : DISTANCE.apply(distance));
                 label.setColor(color(!view.followMixed && view.followTarget.equalsIgnoreCase(player.id()) ? DARK : SECONDARY));
             });
         }
