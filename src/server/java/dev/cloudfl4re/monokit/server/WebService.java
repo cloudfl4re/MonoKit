@@ -13,7 +13,7 @@ public final class WebService implements AutoCloseable {
     private volatile String status = "starting";
     private volatile TextFormatter formatter;
     private DependencyLoader libraries;
-    private Gateway gateway;
+    private volatile Gateway gateway;
     private boolean closed;
 
     public void start(Path directory, ServerSettings.Snapshot settings, Supplier<String> snapshot,
@@ -43,6 +43,10 @@ public final class WebService implements AutoCloseable {
     }
 
     public String status() { return status; }
+    public boolean connected(String sessionId) {
+        var current = gateway;
+        return current != null && current.connected(sessionId);
+    }
     public TextFormatter formatter() { return formatter; }
 
     @Override

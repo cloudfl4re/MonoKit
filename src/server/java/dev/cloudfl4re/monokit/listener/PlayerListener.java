@@ -15,9 +15,12 @@ public final class PlayerListener implements Listener {
     private final ServerRuntime runtime;
     private final TaskScheduler scheduler;
     public PlayerListener(ServerRuntime runtime,TaskScheduler scheduler){this.runtime=runtime;this.scheduler=scheduler;}
-    @EventHandler public void registered(PlayerRegisterChannelEvent event){if(event.getChannel().equals(PluginWire.CHANNEL))scheduler.later(() -> runtime.login(event.getPlayer()));}
+    @EventHandler public void registered(PlayerRegisterChannelEvent event){if(event.getChannel().equals(PluginWire.CHANNEL))loginLater(event.getPlayer());}
     @EventHandler public void unregistered(PlayerUnregisterChannelEvent event){if(event.getChannel().equals(PluginWire.CHANNEL))runtime.logout(event.getPlayer().getUniqueId());}
-    @EventHandler public void joined(PlayerJoinEvent event){scheduler.later(() -> runtime.login(event.getPlayer()));}
+    @EventHandler public void joined(PlayerJoinEvent event){loginLater(event.getPlayer());}
     @EventHandler public void left(PlayerQuitEvent event){runtime.logout(event.getPlayer().getUniqueId());}
-    @EventHandler public void changed(PlayerChangedWorldEvent event){runtime.logout(event.getPlayer().getUniqueId());scheduler.later(() -> runtime.login(event.getPlayer()));}
+    @EventHandler public void changed(PlayerChangedWorldEvent event){runtime.logout(event.getPlayer().getUniqueId());loginLater(event.getPlayer());}
+    private void loginLater(org.bukkit.entity.Player player) {
+        scheduler.later(player, () -> { if (player.isOnline()) runtime.login(player); });
+    }
 }

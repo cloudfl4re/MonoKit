@@ -6,12 +6,23 @@ import com.google.gson.JsonObject;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import dev.cloudfl4re.monokit.service.FixtureManager;
 import dev.cloudfl4re.monokit.service.MicrophoneManager;
+import dev.cloudfl4re.monokit.service.PyroBridgeClient;
 import dev.cloudfl4re.monokit.service.SharedConsoleRegistry;
 import dev.cloudfl4re.monokit.service.StageManager;
+import dev.cloudfl4re.monokit.show.ShowManager;
 import org.bukkit.Bukkit;
 
 public final class ConsoleSnapshot {
     private final Gson gson = new Gson();
+    private final ShowManager shows;
+    private final PyroBridgeClient pyroBridge;
+
+    public ConsoleSnapshot() { this(null); }
+    public ConsoleSnapshot(ShowManager shows) { this(shows, null); }
+    public ConsoleSnapshot(ShowManager shows, PyroBridgeClient pyroBridge) {
+        this.shows = shows;
+        this.pyroBridge = pyroBridge;
+    }
 
     public String encode(ShowDocument document, FixtureManager fixtures, StageManager stages,
                          MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
@@ -25,6 +36,7 @@ public final class ConsoleSnapshot {
         var values = new JsonArray();
         fixtures.controllable().forEach(fixture -> {
             var value = gson.toJsonTree(fixture).getAsJsonObject();
+            if (fixture.showOutput != null) value.add("state", gson.toJsonTree(fixture.showOutput));
             value.addProperty("stageId", fixture.stageId == null ? "" : fixture.stageId);
             value.addProperty("loaded", fixture.loaded);
             value.addProperty("seq", fixture.seq);
@@ -79,6 +91,10 @@ public final class ConsoleSnapshot {
             }
         }
         result.add("fixtures", values);
+        boolean pyroAvailable = pyroBridge != null && pyroBridge.available();
+        result.addProperty("pyroAvailable", pyroAvailable);
+        result.add("pyroDevices", pyroAvailable ? gson.toJsonTree(pyroBridge.snapshotDevices()) : new JsonArray());
+        result.add("pyroChannels", pyroAvailable ? gson.toJsonTree(pyroBridge.snapshotChannels()) : new JsonObject());
         var stageArray = new JsonArray();
         stages.all().forEach(stage -> {
             var value = new JsonObject();
@@ -87,6 +103,7 @@ public final class ConsoleSnapshot {
             value.addProperty("name", stage.name());
             value.addProperty("createdAt", stage.createdAt());
             value.addProperty("fixtures", fixtures.countInStage(sid));
+            value.addProperty("pyroDevices", pyroAvailable ? pyroBridge.countDevicesInStage(sid) : 0);
             stageArray.add(value);
         });
         result.add("stages", stageArray);
@@ -104,6 +121,7 @@ public final class ConsoleSnapshot {
             scenes.add(value);
         });
         result.add("scenes", scenes);
+        if (shows != null) result.add("shows", shows.snapshot());
         var clients = new JsonArray();
         subscriptions.viewerStatuses().forEach(status -> {
             var value = new JsonObject();

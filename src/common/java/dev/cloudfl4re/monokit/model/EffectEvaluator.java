@@ -6,8 +6,12 @@ public final class EffectEvaluator {
     private EffectEvaluator() {}
 
     public static Output evaluate(LightingState state, double timeMs) {
+        return evaluateElapsed(state, timeMs - EPOCH_MS);
+    }
+
+    public static Output evaluateElapsed(LightingState state, double elapsedMs) {
         var effect = state.effect();
-        double ticks = (timeMs - EPOCH_MS) / 50.0;
+        double ticks = elapsedMs / 50.0;
         double effTick = ticks + effect.delayTicks();
 
         boolean visible = state.enabled() || effect.holdStrobe();

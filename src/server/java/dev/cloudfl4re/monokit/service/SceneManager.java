@@ -50,6 +50,7 @@ public final class SceneManager {
                 continue;
             }
             record.instantSwitch = false;
+            record.streamSmooth = false;
             var state = entry.getValue().normalized(record.type());
             updates.put(fid, state.withEffect(state.effect().restart(start), state.revision()));
         }
@@ -72,7 +73,12 @@ public final class SceneManager {
         document.scenes.removeIf(scene -> stageId.equals(scene.stageId()));
     }
 
-    private Scene requireForStage(UUID id, String expectedStageId) {
+    public java.util.Set<UUID> ids(String stageId) {
+        return document.scenes.stream().filter(scene -> stageId.equals(scene.stageId()))
+                .map(Scene::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public Scene requireForStage(UUID id, String expectedStageId) {
         Scene scene = require(id);
         if (expectedStageId != null && !expectedStageId.isEmpty() && !expectedStageId.equals(scene.stageId())) {
             throw new IllegalArgumentException("not_found");

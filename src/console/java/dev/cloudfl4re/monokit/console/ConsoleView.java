@@ -50,6 +50,7 @@ final class ConsoleView implements ApplicationListener {
         this.connection = connection;
         this.host = host;
         for (String tab : KINDS) tabs.put(tab, new Selection());
+        tabs.put("show", new Selection());
         kind = KINDS[Math.floorMod(host.instanceNum() - 1, KINDS.length)];
         scene = WorldUI.backend().createScene(ConsolePlacement.WIDTH, ConsolePlacement.HEIGHT);
         actions = new ConsoleActions(connection, host.id(), this::notice);

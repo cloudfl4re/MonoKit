@@ -15,12 +15,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public final class UdpServer implements AutoCloseable {
     private final ConcurrentHashMap<UUID, UdpSession> sessions = new ConcurrentHashMap<>();
     private final DatagramSocket socket;
     private final ScheduledExecutorService sender = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "MonoKit-udp-send"));
+    private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
     private final Thread receiver;
     private final Consumer<String> failure;
     private volatile boolean closed;
@@ -56,6 +58,16 @@ public final class UdpServer implements AutoCloseable {
     public Collection<UdpSession> sessions() { return List.copyOf(sessions.values()); }
 
     public boolean isClosed() { return closed; }
+
+    public void flushNow() {
+        if (closed) return;
+        if (flushScheduled.compareAndSet(false, true)) {
+            sender.execute(() -> {
+                flushScheduled.set(false);
+                broadcast();
+            });
+        }
+    }
 
     private void receive() {
         byte[] buffer = new byte[UdpCodec.MAX_PACKET + 1];

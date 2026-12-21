@@ -4,11 +4,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.cloudfl4re.monokit.config.MessageCatalog;
 import dev.cloudfl4re.monokit.config.ServerSettings;
+import dev.cloudfl4re.monokit.model.Stage;
 import dev.cloudfl4re.monokit.network.UdpServer;
 import dev.cloudfl4re.monokit.persistence.ConsoleStorage;
 import dev.cloudfl4re.monokit.persistence.SaveCoordinator;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
 import dev.cloudfl4re.monokit.persistence.ShowStorage;
+import dev.cloudfl4re.monokit.persistence.StageShowStorage;
+import dev.cloudfl4re.monokit.show.ShowLibrary;
+import dev.cloudfl4re.monokit.show.ShowManager;
 import dev.cloudfl4re.monokit.service.*;
 import dev.cloudfl4re.monokit.util.TaskScheduler;
 import java.nio.file.Files;
@@ -35,6 +39,8 @@ public final class ServerRuntime implements AutoCloseable {
     private final FixtureItems items;
     private final FixtureWorld world;
     private final VoiceBridgeClient voiceBridge;
+    private final PyroBridgeClient pyroBridge;
+    private long syncedPyroRevision = -1;
     private final MicrophoneManager microphones;
     private final UdpServer udp;
     private final SubscriptionManager subscriptions;
@@ -42,12 +48,14 @@ public final class ServerRuntime implements AutoCloseable {
     private final WebService web=new WebService();
     private final SharedConsoleRegistry sharedConsoles=new SharedConsoleRegistry();
     private final ConsoleDispatcher dispatcher;
-    private final ConsoleSnapshot snapshot=new ConsoleSnapshot();
+    private final ConsoleSnapshot snapshot;
+    private final ShowManager shows;
     private final ArrayBlockingQueue<Command> commands=new ArrayBlockingQueue<>(256);
     private volatile String published;
     private volatile boolean closed;
     private boolean dirty=true;
     private long lastPublishedSharedVersion=-1;
+    private long lastFlushedFixtureRevision=-1;
     private int ticks;
     public ServerRuntime(JavaPlugin plugin,TaskScheduler scheduler,MessageCatalog messages) throws Exception {
         this.plugin=plugin;this.scheduler=scheduler;this.messages=messages;
@@ -61,8 +69,16 @@ public final class ServerRuntime implements AutoCloseable {
         scenes=new SceneManager(document,fixtures);
         stages=new StageManager(document,fixtures,scenes,sharedConsoles);
         voiceBridge=new VoiceBridgeClient(plugin.getLogger());
+        pyroBridge = new PyroBridgeClient(plugin.getLogger());
         microphones=new MicrophoneManager(document,fixtures,stages,items,voiceBridge,this::changed,(p,key) -> message(p,key));
-        stages.setOnDeleteStage(microphones::unbindStage);
+        var library = new ShowLibrary(scheduler, new StageShowStorage(data), stages::exists);
+        shows = new ShowManager(library, fixtures, stages, scenes, pyroBridge);
+        snapshot = new ConsoleSnapshot(shows, pyroBridge);
+        stages.setOnDeleteStage(stage -> {
+            shows.removeStage(stage);
+            microphones.unbindStage(stage);
+            pyroBridge.onStageDeleted(stage);
+        });
         for(var level:Bukkit.getWorlds())for(var chunk:level.getLoadedChunks())world.load(chunk);
         UdpServer startedUdp = null;
         if (settings.udpEnabled()) {
@@ -76,11 +92,42 @@ public final class ServerRuntime implements AutoCloseable {
         }
         udp = startedUdp;
         subscriptions=new SubscriptionManager(plugin,udp,fixtures,microphones);
-        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,microphones,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed);
+        dispatcher=new ConsoleDispatcher(fixtures,world,new GroupManager(document,fixtures),scenes,stages,microphones,sharedConsoles,items,messages,subscriptions,() -> settings,this::changed,pyroBridge,scheduler);
         saves=new SaveCoordinator(storage,error -> plugin.getLogger().severe(messages.text("save_failed",error)));
+        syncPyroStages();
         publish();
         web.start(java.nio.file.Path.of("lib/monokit"),settings,() -> published,this::enqueue,() -> settings.wsSecret(),error -> plugin.getLogger().severe(messages.text("gateway_failed",error)));
+        var logger = plugin.getLogger();
+        var stageIds = stages.all().stream().map(stage -> stage.id().toString()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        library.load(stageIds, file -> logger.warning(messages.text("show_load_failed", file)));
         plugin.getLogger().info(messages.text("started",settings.webBind(),settings.webPort(),udpPortLabel(),settings.wsSecret()));
+        pyroBridge.registerStageMutator(this::mutateStage);
+    }
+    private void syncPyroStages() {
+        long revision = stages.revision();
+        if (revision == syncedPyroRevision || !pyroBridge.available()) return;
+        pyroBridge.syncStages(stages.all().stream()
+                .map(stage -> new Object[]{stage.id().toString(), stage.name(), stage.createdAt()}).toList());
+        syncedPyroRevision = revision;
+    }
+    private Object[] mutateStage(Object[] args) {
+        if (closed || !scheduler.isServerThread()) return new Object[]{false, "", "pyro_unavailable"};
+        if (args == null || args.length < 2 || !(args[0] instanceof String op)) return new Object[]{false, "", "invalid"};
+        String id = args[1] instanceof String value ? value : "";
+        String name = args.length > 2 && args[2] instanceof String value ? value : null;
+        try {
+            Stage result = switch (op) {
+                case "create" -> stages.create(args.length == 2 ? id : name);
+                case "rename" -> stages.rename(stages.require(id).id(), name);
+                case "delete" -> stages.delete(stages.require(id).id()).stage();
+                default -> throw new IllegalArgumentException("invalid");
+            };
+            changed();
+            syncPyroStages();
+            return new Object[]{true, result.id().toString(), result.name()};
+        } catch (IllegalArgumentException failure) {
+            return new Object[]{false, "", failure.getMessage()};
+        }
     }
     private void enqueue(String request,Consumer<String> reply){
         if(closed||!commands.offer(new Command(request,reply))){
@@ -91,10 +138,18 @@ public final class ServerRuntime implements AutoCloseable {
     }
     public void tick(){
         if(closed)return;
-        for(int count=0;count<32;count++){var command=commands.poll();if(command==null)break;command.reply().accept(dispatcher.execute(command.request()));}
+        for(int count=0;count<32;count++){var command=commands.poll();if(command==null)break;dispatcher.execute(command.request(),shows,command.reply());syncPyroStages();}
+        pyroBridge.clearDisconnectedSessions(web::connected);
+        syncPyroStages();
+        shows.tick();
         fixtures.updateFollowTargets();
         microphones.tick();
         subscriptions.update(settings.viewRange());
+        long fixtureRev = fixtures.revision();
+        if (udp != null && fixtureRev != lastFlushedFixtureRevision) {
+            lastFlushedFixtureRevision = fixtureRev;
+            udp.flushNow();
+        }
         ticks++;
         long sharedVer = sharedConsoles.version();
         if(ticks%4==0||sharedVer!=lastPublishedSharedVersion){lastPublishedSharedVersion=sharedVer;publish();}
@@ -112,6 +167,7 @@ public final class ServerRuntime implements AutoCloseable {
     public FixtureItems items(){return items;}
     public FixtureManager fixtures(){return fixtures;}
     public StageManager stages(){return stages;}
+    public ShowManager shows(){return shows;}
     public MicrophoneManager microphones(){return microphones;}
     public FixtureWorld world(){return world;}
     public ServerSettings.Snapshot settings(){return settings;}
@@ -156,6 +212,8 @@ public final class ServerRuntime implements AutoCloseable {
     }
     @Override public void close(){
         closed=true;
+        shows.close();
+        pyroBridge.close();
         consoleStorage.submit(sharedConsoles.encodePersisted());
         consoleStorage.close();
         web.close();if(udp!=null)udp.close();commands.clear();microphones.close();subscriptions.clear();world.close();saves.submit(storage.encode(document));saves.close();

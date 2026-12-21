@@ -1,5 +1,6 @@
 package dev.cloudfl4re.monokit.command;
 
+import dev.cloudfl4re.monokit.server.ServerRuntime;
 import java.util.List;
 import java.util.Locale;
 import org.bukkit.Bukkit;
@@ -8,11 +9,15 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 
 public final class MonoCompletion implements TabCompleter {
+    private final ServerRuntime runtime;
+    public MonoCompletion() { this(null); }
+    public MonoCompletion(ServerRuntime runtime) { this.runtime = runtime; }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args){
         if(!sender.hasPermission("monokit.admin"))return List.of();
         List<String> values=List.of();
         String sub=args.length>0?args[0].toLowerCase(Locale.ROOT):"";
-        if(args.length==1)values=List.of("status","reload","give","place","console","speaker","mic");
+        if(args.length==1)values=List.of("status","reload","give","place","console","speaker","mic","show");
+        else if(sub.equals("show"))values=ShowCompletion.values(runtime,args);
         else if(args.length==2&&sub.equals("console"))values=Bukkit.getOnlinePlayers().stream().map(org.bukkit.entity.Player::getName).toList();
         else if(args.length==2&&sub.equals("speaker"))values=List.of("info","channel","toggle","bind","gain","range");
         else if(args.length==3&&sub.equals("speaker")){

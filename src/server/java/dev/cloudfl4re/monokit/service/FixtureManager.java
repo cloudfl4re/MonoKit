@@ -7,6 +7,7 @@ import dev.cloudfl4re.monokit.model.LightingState;
 import dev.cloudfl4re.monokit.model.MicrophoneState;
 import dev.cloudfl4re.monokit.model.SpeakerState;
 import dev.cloudfl4re.monokit.persistence.ShowDocument;
+import dev.cloudfl4re.monokit.show.ShowLighting;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -58,6 +59,7 @@ public final class FixtureManager {
             record.loaded = false;
             record.holdStrobe = false;
             record.instantSwitch = false;
+            record.streamSmooth = false;
             record.followActive = false;
             record.followSuppressed = false;
             record.followPan = 0;
@@ -195,6 +197,7 @@ public final class FixtureManager {
             return new BindOutcome(BindStatus.ALREADY_BOUND, prev);
         }
         record.stageId = stageId;
+        record.clearShow();
         if (emitsLight(record)) {
             pruneControllers();
             reassignSequences(true);
@@ -214,10 +217,12 @@ public final class FixtureManager {
         String prev = record.stageId == null ? "" : record.stageId;
         if (prev.isEmpty()) return "";
         record.stageId = "";
+        record.clearShow();
         if (emitsLight(record)) {
             holdStrobeHolders.remove(record.id);
             record.holdStrobe = false;
             record.instantSwitch = true;
+            record.streamSmooth = false;
             record.setState(record.state.withEnabled(false, ++revision));
             pruneControllers();
             reassignSequences(true);
@@ -239,10 +244,12 @@ public final class FixtureManager {
         for (var record : fixtures.values()) {
             if (stageId.equals(record.stageId)) {
                 record.stageId = "";
+                record.clearShow();
                 if (emitsLight(record)) {
                     holdStrobeHolders.remove(record.id);
                     record.holdStrobe = false;
                     record.instantSwitch = true;
+                    record.streamSmooth = false;
                     record.setState(record.state.withEnabled(false, ++revision));
                 } else if (isSpeaker(record)) {
                     record.setSpeaker(record.speakerState().revised(++revision));
@@ -360,7 +367,7 @@ public final class FixtureManager {
         }
         for (var record : fixtures.values()) {
             if (record.type() != FixtureKind.FOLLOW) continue;
-            String target = record.state.followTarget();
+            String target = record.currentState().followTarget();
             if (target == null || target.isEmpty()) {
                 if (record.followActive || record.followSuppressed) {
                     record.followActive = false;
@@ -395,7 +402,7 @@ public final class FixtureManager {
             double[] angles = aimPanTilt(record.facing, vx, vy, vz);
             double pan = angles[0];
             double tilt = angles[1];
-            double effLen = Math.clamp(Math.max(record.state.length(), dist + 8.0), 1.0, 64.0);
+            double effLen = Math.clamp(Math.max(record.currentState().length(), dist + 8.0), 1.0, 64.0);
             boolean changed = record.followSuppressed || !record.followActive
                     || Math.abs(wrap180(pan - record.followPan)) > 0.15
                     || Math.abs(tilt - record.followTilt) > 0.15
@@ -446,11 +453,62 @@ public final class FixtureManager {
         };
     }
 
+    public void showFrame(String stageId, Map<UUID, LightingState> cues, int timeMs) {
+        showFrame(stageId, cues, timeMs, false);
+    }
+
+    public void showFrame(String stageId, Map<UUID, LightingState> cues, int timeMs, boolean snap) {
+        boolean flowChanged = false;
+        var cueChanged = new HashSet<UUID>();
+        for (var entry : cues.entrySet()) {
+            var record = fixtures.get(entry.getKey());
+            if (record == null || !stageId.equals(record.stageId) || !emitsLight(record)) continue;
+            var next = entry.getValue();
+            if (next == null) {
+                if (record.showCue != null || record.showOutput != null) {
+                    boolean oldFlow = (record.showCue == null ? record.state : record.showCue).effect().flow();
+                    flowChanged |= oldFlow != record.state.effect().flow();
+                    record.clearShow();
+                    record.instantSwitch = true;
+                    record.streamSmooth = false;
+                    record.setState(record.state.revised(++revision));
+                }
+                continue;
+            }
+            if (Objects.equals(next, record.showCue)) continue;
+            boolean oldFlow = (record.showCue == null ? record.state : record.showCue).effect().flow();
+            flowChanged |= oldFlow != next.effect().flow();
+            record.showCue = next;
+            cueChanged.add(entry.getKey());
+        }
+        if (flowChanged) recomputeFlow(true);
+        for (var id : cues.keySet()) {
+            var record = fixtures.get(id);
+            if (record == null || !stageId.equals(record.stageId) || record.showCue == null) continue;
+            var cue = record.showCue;
+            boolean changed = cueChanged.contains(id) || flowChanged;
+            if (record.showOutput != null && !changed && !snap && !ShowLighting.animated(cue)) continue;
+            var pos = flowOrder.get(id);
+            var next = ShowLighting.frame(cue.normalized(record.type()), timeMs, pos == null ? 0 : pos.slot(), pos == null ? 0 : pos.count());
+            boolean nextInstant = snap || cue.effect().instantSwitch() || cue.effect().strobe();
+            boolean nextSmooth = !nextInstant;
+            if (record.showOutput == null
+                    || !record.showOutput.revised(0).equals(next)
+                    || record.showInstant != nextInstant
+                    || record.showStreamSmooth != nextSmooth) {
+                record.showInstant = nextInstant;
+                record.showStreamSmooth = nextSmooth;
+                record.showOutput = next.revised(++revision);
+            }
+        }
+    }
+
     public LightingState renderState(FixtureRecord record) {
+        var state = record.currentState();
         var controller = controller(record.stageId, record.kind);
         int delay = record.seq * controller.groupDelay();
         int slot = -1, count = 0;
-        if (controller.carouselEnabled()) {
+        if (record.showOutput == null && controller.carouselEnabled()) {
             var members = controller.carouselMembers();
             int idx = members.indexOf(record.id);
             if (idx >= 0 && !members.isEmpty()) {
@@ -461,17 +519,19 @@ public final class FixtureManager {
         var flowPos = flowOrder.get(record.id);
         int fSlot = flowPos == null ? 0 : flowPos.slot();
         int fCount = flowPos == null ? 0 : flowPos.count();
-        var effect = record.state.effect().withRuntime(record.holdStrobe, delay, slot, count, controller.carouselTicks(), fSlot, fCount, record.instantSwitch);
-        long effRev = Math.max(record.state.revision(), record.followRevision);
-        if (record.type() == FixtureKind.FOLLOW && record.state.followTarget() != null && !record.state.followTarget().isEmpty()) {
+        boolean instant = record.showOutput != null ? record.showInstant : record.instantSwitch;
+        boolean smooth = record.showOutput != null ? record.showStreamSmooth : record.streamSmooth;
+        var effect = state.effect().withRuntime(record.holdStrobe, delay, slot, count, controller.carouselTicks(), fSlot, fCount, instant, smooth);
+        long effRev = Math.max(Math.max(record.state.revision(), state.revision()), record.followRevision);
+        if (record.type() == FixtureKind.FOLLOW && !state.followTarget().isEmpty()) {
             if (record.followSuppressed) {
-                return record.state.withFollowRuntime(false, record.state.pan(), record.state.tilt(), record.state.length(), effect, effRev);
+                return state.withFollowRuntime(false, state.pan(), state.tilt(), state.length(), effect, effRev);
             }
             if (record.followActive) {
-                return record.state.withFollowRuntime(record.state.enabled(), record.followPan, record.followTilt, record.followLength, effect.fixedForward(), effRev);
+                return state.withFollowRuntime(state.enabled(), record.followPan, record.followTilt, record.followLength, effect.fixedForward(), effRev);
             }
         }
-        return record.state.withEffect(effect, effRev);
+        return state.withEffect(effect, effRev);
     }
 
     public FixtureRecord add(FixtureKind kind, String world, int x, int y, int z, String facing, int limit) {
@@ -712,7 +772,7 @@ public final class FixtureManager {
     private void recomputeFlow(boolean bumpAffected) {
         var buckets = new LinkedHashMap<String, ArrayList<FixtureRecord>>();
         for (var record : fixtures.values()) {
-            if (!emitsLight(record) || !record.state.effect().flow()) continue;
+            if (!emitsLight(record) || !(record.showCue == null ? record.state : record.showCue).effect().flow()) continue;
             String sid = record.stageId == null ? "" : record.stageId;
             if (sid.isEmpty()) continue;
             String group = record.group == null ? "" : record.group;

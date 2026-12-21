@@ -514,7 +514,7 @@ public final class SharedConsoleRegistry {
     private static String normalizeConsoleKind(String kind) {
         if (kind == null) throw new IllegalArgumentException("invalid");
         String key = kind.trim().toLowerCase(Locale.ROOT);
-        if ("speaker".equals(key)) return key;
+        if ("speaker".equals(key) || "show".equals(key)) return key;
         return FixtureManager.normalizeKind(key);
     }
 

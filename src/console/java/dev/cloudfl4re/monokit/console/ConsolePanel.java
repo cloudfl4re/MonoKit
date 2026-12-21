@@ -21,6 +21,7 @@ final class ConsolePanel {
     private final ConsoleWidgets ui;
     private ConsoleSidebar sidebar;
     private ConsoleDevicePanel device;
+    private ConsoleShowPanel shows;
     private ConsoleDrawables.ActionButton hostButton;
     private Label title, status, footer, renderStatus, saved;
     private ConsoleDrawables.Box dot;
@@ -56,7 +57,7 @@ final class ConsolePanel {
         chrome.slider(root, "错峰延迟", 0, 40, 1, 344, 790, 280,
                 () -> view.actions.pendingDelay(num(view.data.controller(view.stageId, view.kind), "groupDelay", 0)),
                 n -> Math.round(n) + " tick", n -> view.actions.groupDelay(view.stageId, view.kind, (int) Math.round(n)),
-                () -> view.canEditStage() && !view.kind.equals("speaker") && !view.kind.equals("mic"));
+                () -> view.canEditStage() && !view.kind.equals("speaker") && !view.kind.equals("mic") && !view.kind.equals("show"));
         if (!view.host.isRemote()) {
             chrome.button(root, "连接", 972, 788, 68, 32, () -> view.showConnection(!view.connectionPage),
                     () -> view.connectionPage, ALWAYS, false, false);
@@ -87,10 +88,16 @@ final class ConsolePanel {
         ui.clear();
         sidebar = null;
         device = null;
+        shows = null;
         address = authKey = stageName = sceneName = null;
         stages = null;
         saved = null;
         buildTabs();
+        if (!view.connectionPage && view.kind.equals("show")) {
+            shows = new ConsoleShowPanel(view, ui, body);
+            shows.build();
+            return;
+        }
         buildPresets();
         if (view.connectionPage) buildConnection();
         else {
@@ -106,9 +113,12 @@ final class ConsolePanel {
         for (int i = 0; i < KINDS.length; i++) {
             String kind = KINDS[i];
             String label = NAMES[i] + "  " + view.data.fixtures(view.stageId, kind).size();
-            ui.button(body, label, 24 + i * 138, 736, 132, 32, () -> view.switchKind(kind),
+            ui.button(body, label, 24 + i * 127, 736, 121, 32, () -> view.switchKind(kind),
                     () -> !view.connectionPage && kind.equals(view.kind), ALWAYS, false, false);
         }
+        ui.button(body, ConsoleShowPanel.label("tab") + "  " + view.data.shows(view.stageId).size(),
+                913, 736, 121, 32, () -> view.switchKind("show"),
+                () -> !view.connectionPage && view.kind.equals("show"), ALWAYS, false, false);
         var stage = view.data.stage(view.stageId);
         ui.button(body, stage == null ? "未绑定舞台 · 去绑定" : "舞台 · " + stage.name(), 1044, 736, 252, 32,
                 () -> view.showConnection(true));
@@ -233,7 +243,10 @@ final class ConsolePanel {
         if (device != null) device.refreshPeriodic();
     }
 
-    void updateScroll() { if (sidebar != null) sidebar.update(); }
+    void updateScroll() {
+        if (sidebar != null) sidebar.update();
+        if (shows != null) shows.update();
+    }
 
     void refreshChrome() {
         if (status == null) return;

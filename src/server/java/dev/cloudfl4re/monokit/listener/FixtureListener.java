@@ -440,7 +440,7 @@ public final class FixtureListener implements Listener {
     private void afterLoad(Chunk chunk) {
         var worldId = chunk.getWorld().getUID();
         int x = chunk.getX(), z = chunk.getZ();
-        scheduler.later(() -> {
+        scheduler.later(chunk, () -> {
             var world = Bukkit.getWorld(worldId);
             if (world != null && world.isChunkLoaded(x, z)) runtime.world().load(world.getChunkAt(x, z));
         });

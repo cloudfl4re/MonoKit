@@ -35,7 +35,7 @@ public final class MonoKit extends JavaPlugin {
             getServer().getPluginManager().registerEvents(new FixtureListener(runtime,scheduler),this);
             getServer().getPluginManager().registerEvents(new PlayerListener(runtime,scheduler),this);
             var command=java.util.Objects.requireNonNull(getCommand("monokit"));
-            command.setExecutor(new MonoCommand(runtime));command.setTabCompleter(new MonoCompletion());
+            command.setExecutor(new MonoCommand(runtime));command.setTabCompleter(new MonoCompletion(runtime));
             scheduler.repeat(runtime::tick);
             for(var player:getServer().getOnlinePlayers())runtime.login(player);
         }catch(Exception exception){

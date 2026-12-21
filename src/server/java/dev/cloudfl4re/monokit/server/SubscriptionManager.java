@@ -177,7 +177,7 @@ public final class SubscriptionManager {
                     var entries=new JsonArray();
                     for(int i=offset;i<Math.min(offset+32,visible.size());i++){
                         var f=visible.get(i);var value=new JsonObject();
-                        String follow=f.state.followTarget()==null?"":f.state.followTarget();
+                        String follow=f.currentState().followTarget();
                         value.addProperty("id",f.id.toString());
                         value.addProperty("kind",f.kind);value.addProperty("facing",f.facing);
                         value.addProperty("x",f.x);value.addProperty("y",f.y);value.addProperty("z",f.z);
@@ -192,7 +192,7 @@ public final class SubscriptionManager {
             if(!directoryResent){
                 for(var f:visible){
                     if(f.type()==FixtureKind.FOLLOW){
-                        String target=f.state.followTarget()==null?"":f.state.followTarget();
+                        String target=f.currentState().followTarget();
                         if(!target.equals(viewer.sentFollow.get(f.id))){
                             var message=new JsonObject();
                             message.addProperty("type","follow");

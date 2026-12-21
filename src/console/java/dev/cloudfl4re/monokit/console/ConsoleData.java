@@ -42,6 +42,9 @@ final class ConsoleData {
 
     record Stage(String id, String name, int fixtures) {}
     record Preset(String id, String name, String stageId) {}
+    record Show(String id, String name, String stageId, int durationMs, String status) {
+        boolean active() { return !"stopped".equals(status); }
+    }
     record Player(String id, String dimension, double x, double y, double z) {}
     record Nearby(String id, double distance) {}
 
@@ -49,6 +52,8 @@ final class ConsoleData {
     private Map<String, Fixture> byId = Map.of();
     private Map<String, List<Fixture>> byStage = Map.of();
     private Map<String, List<Preset>> presetsByStage = Map.of();
+    private Map<String, List<Show>> showsByStage = Map.of();
+    private final Map<Show, Integer> positions = new HashMap<>();
     private List<Stage> stages = List.of();
     private List<Player> players = List.of();
     private List<Object> fixtureLayout = List.of();
@@ -91,6 +96,18 @@ final class ConsoleData {
             layoutChanged |= !grouped.equals(presetsByStage);
             presetsByStage = grouped;
         }
+        if (changed(snapshot, "shows")) {
+            var grouped = new HashMap<String, List<Show>>();
+            positions.clear();
+            for (var item : objects(snapshot.section("shows"))) {
+                var show = new Show(str(item, "id"), str(item, "name"), str(item, "stageId"),
+                        (int) num(item, "durationMs", 0), str(item, "status", "stopped"));
+                grouped.computeIfAbsent(show.stageId(), ignored -> new ArrayList<>()).add(show);
+                positions.put(show, (int) num(item, "timeMs", 0));
+            }
+            layoutChanged |= !grouped.equals(showsByStage);
+            showsByStage = grouped;
+        }
         if (changed(snapshot, "players")) {
             players = objects(snapshot.section("players")).stream()
                     .map(p -> new Player(str(p, "id"), str(p, "dimension"), num(p, "x", Double.NaN),
@@ -118,6 +135,8 @@ final class ConsoleData {
         return fixtures(stage).stream().filter(f -> f.tabKind().equals(kind)).toList();
     }
     List<Preset> presets(String stage) { return stage.isEmpty() ? List.of() : presetsByStage.getOrDefault(stage, List.of()); }
+    List<Show> shows(String stage) { return showsByStage.getOrDefault(stage, List.of()); }
+    int position(Show show) { return positions.getOrDefault(show, 0); }
     List<Player> players() { return players; }
     int protocolVersion() { return protocolVersion; }
     int online() { return online; }

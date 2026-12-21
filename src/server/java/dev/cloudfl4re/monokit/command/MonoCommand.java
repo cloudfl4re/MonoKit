@@ -12,7 +12,8 @@ public final class MonoCommand implements CommandExecutor {
     private final ConsoleCommand console;
     private final SpeakerCommand speaker;
     private final MicCommand mic;
-    public MonoCommand(ServerRuntime runtime){this.runtime=runtime;give=new GiveCommand(runtime);place=new PlaceCommand(runtime);console=new ConsoleCommand(runtime);speaker=new SpeakerCommand(runtime);mic=new MicCommand(runtime);}
+    private final ShowCommand show;
+    public MonoCommand(ServerRuntime runtime){this.runtime=runtime;give=new GiveCommand(runtime);place=new PlaceCommand(runtime);console=new ConsoleCommand(runtime);speaker=new SpeakerCommand(runtime);mic=new MicCommand(runtime);show=new ShowCommand(runtime);}
     @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] args){
         if(!CommandAccess.allowed(sender,runtime))return true;
         try{
@@ -24,11 +25,12 @@ public final class MonoCommand implements CommandExecutor {
                 case "console" -> console.execute(sender,args);
                 case "speaker" -> speaker.execute(sender,args);
                 case "mic" -> mic.execute(sender,args);
+                case "show" -> show.execute(sender,args);
                 default -> runtime.message(sender,"usage");
             }
         }catch(IllegalArgumentException exception){
             String key=exception.getMessage();
-            runtime.message(sender,java.util.Set.of("invalid","occupied","fixture_limit","chunk_unloaded","player_required","not_found","stage_not_found","fixture_unbound","stage_mismatch").contains(key==null?"":key)?key:"invalid");
+            runtime.message(sender,java.util.Set.of("invalid","occupied","fixture_limit","chunk_unloaded","player_required","not_found","stage_not_found","fixture_unbound","stage_mismatch","show_busy","show_idle","show_targets","pyro_unavailable").contains(key==null?"":key)?key:"invalid");
         }
         return true;
     }

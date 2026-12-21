@@ -7,7 +7,7 @@ import java.util.Set;
 
 public final class StateEditor {
     private static final Set<String> FIELDS = Set.of(
-            "enabled", "instant", "color", "red", "green", "blue", "intensity", "alpha",
+            "enabled", "instant", "stream", "color", "red", "green", "blue", "intensity", "alpha",
             "pan", "tilt", "angle", "length",
             "beamCount", "fanAngle", "fanRoll", "thickness", "laserSheet", "followTarget", "effect");
     private static final Set<String> EFFECT_FIELDS = Set.of(
@@ -98,6 +98,7 @@ public final class StateEditor {
                     effect.carouselCount(),
                     effect.carouselTicks(),
                     effect.instantSwitch(),
+                    effect.streamSmooth(),
                     startTime);
         }
 
@@ -117,6 +118,7 @@ public final class StateEditor {
         if (patch.has("alpha")) intensity = number(patch, "alpha", intensity * 255, 0, 255) / 255.0;
 
         if (patch.has("instant")) bool(patch, "instant", false);
+        if (patch.has("stream")) bool(patch, "stream", false);
         String followTarget = followTarget(patch, old.followTarget());
         return new LightingState(
                 bool(patch, "enabled", old.enabled()),

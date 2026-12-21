@@ -152,7 +152,8 @@ public final class UdpCodec {
                     | ((long) flowGapQuarters << 33)
                     | ((long) flowSlot << 22)
                     | ((long) flowCount << 11)
-                    | (effect.instantSwitch() ? (1L << 10) : 0L);
+                    | (effect.instantSwitch() ? (1L << 10) : 0L)
+                    | (effect.streamSmooth() ? (1L << 9) : 0L);
             buffer.putLong(update.id().getMostSignificantBits()).putLong(update.id().getLeastSignificantBits());
             buffer.putLong(state.revision());
             buffer.put((byte) flags);
@@ -295,6 +296,7 @@ public final class UdpCodec {
             int flowSlot = flow ? (int) ((packedStart >>> 22) & 0x7FFL) : 0;
             int flowCount = flow ? (int) ((packedStart >>> 11) & 0x7FFL) : 0;
             boolean instantSwitch = ((packedStart >>> 10) & 1L) != 0;
+            boolean streamSmooth = ((packedStart >>> 9) & 1L) != 0;
             long start = 0L;
             if (!(intensity >= 0 && intensity <= 1 && pan >= -180 && pan <= 180 && tilt >= -90 && tilt <= 90
                     && angle >= 0.1 && angle <= 90 && length >= 0.5 && length <= 128
@@ -309,7 +311,7 @@ public final class UdpCodec {
             var effect = new EffectSpec(movement, amplitude, freq, rotateSpeed, colorMode, hsvSpeed, phase,
                     saturation, value, strobe, strobeTicks, holdStrobe, breathe, breathePeriod,
                     flow, flowDirection, flowSpeed, flowWidth, flowGap, flowSlot, flowCount,
-                    delayTicks, carouselSlot, carouselCount, carouselTicks, instantSwitch, start);
+                    delayTicks, carouselSlot, carouselCount, carouselTicks, instantSwitch, streamSmooth, start);
             updates.add(new RenderUpdate(id, new LightingState(enabled, color, intensity, pan, tilt, angle, length,
                     beamCount, fanAngle, fanRoll, thickness, laserSheet, effect, revision)));
         }

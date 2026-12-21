@@ -13,6 +13,8 @@ public final class FixtureAnimation {
     private static final double FOLLOW_MAX_RANGE = 64.0;
     private static final double FOLLOW_SMOOTH_TAU = 0.055;
     private static final double FOLLOW_PIVOT_Y = 0.5278;
+    private static final double STREAM_TRANSITION_MS = 65.0;
+    private static final double MANUAL_TRANSITION_MS = 120.0;
 
     private static final HashMap<UUID, Transition> TRANSITIONS = new HashMap<>();
     private static final HashMap<UUID, EffectEvaluator.Output> FRAME_OUTPUTS = new HashMap<>();
@@ -57,13 +59,15 @@ public final class FixtureAnimation {
         double now = frameTime;
         var transition = TRANSITIONS.get(id);
         if (transition == null) {
-            transition = new Transition(received.state(), received.state(), now);
+            transition = new Transition(received.state(), received.state(), now, 0.0);
             TRANSITIONS.put(id, transition);
         } else if (transition.target().revision() != received.state().revision()) {
             var current = interpolate(transition, now);
             boolean snap = transition.target().effect().holdStrobe() != received.state().effect().holdStrobe()
                     || received.state().effect().instantSwitch();
-            transition = new Transition(snap ? received.state() : current, received.state(), now);
+            double durationMs = snap ? 0.0
+                    : (received.state().effect().streamSmooth() ? STREAM_TRANSITION_MS : MANUAL_TRANSITION_MS);
+            transition = new Transition(snap ? received.state() : current, received.state(), now, durationMs);
             TRANSITIONS.put(id, transition);
         }
         var interpolated = interpolate(transition, now);
@@ -164,25 +168,34 @@ public final class FixtureAnimation {
     private static LightingState interpolate(Transition transition, double now) {
         var from = transition.from();
         var to = transition.target();
-        double t = Math.clamp((now - transition.start()) / 120.0, 0, 1);
-        if (t >= 1 || from == to) return to;
-        int red = (int) lerp((from.color() >> 16) & 255, (to.color() >> 16) & 255, t);
-        int green = (int) lerp((from.color() >> 8) & 255, (to.color() >> 8) & 255, t);
-        int blue = (int) lerp(from.color() & 255, to.color() & 255, t);
+        if (transition.durationMs() <= 0.0 || from == to) return to;
+        double t = Math.clamp((now - transition.start()) / transition.durationMs(), 0, 1);
+        if (t >= 1) return to;
         double fromIntensity = from.enabled()
                 ? from.intensity()
                 : (from.effect().holdStrobe() ? (from.intensity() > 0.001 ? from.intensity() : 1.0) : 0);
         double toIntensity = to.enabled()
                 ? to.intensity()
                 : (to.effect().holdStrobe() ? (to.intensity() > 0.001 ? to.intensity() : 1.0) : 0);
+        int color;
+        if (fromIntensity <= 0.001 && toIntensity > 0.001) {
+            color = to.color();
+        } else if (toIntensity <= 0.001 && fromIntensity > 0.001) {
+            color = from.color();
+        } else {
+            int red = Math.clamp((int) Math.round(lerp((from.color() >> 16) & 255, (to.color() >> 16) & 255, t)), 0, 255);
+            int green = Math.clamp((int) Math.round(lerp((from.color() >> 8) & 255, (to.color() >> 8) & 255, t)), 0, 255);
+            int blue = Math.clamp((int) Math.round(lerp(from.color() & 255, to.color() & 255, t)), 0, 255);
+            color = (red << 16) | (green << 8) | blue;
+        }
         double intensity = lerp(fromIntensity, toIntensity, t);
-        boolean enabled = from.enabled() || to.enabled();
-        return new LightingState(enabled, (red << 16) | (green << 8) | blue, intensity,
+        boolean enabled = (from.enabled() || to.enabled()) && (intensity > 0.0005 || to.effect().holdStrobe());
+        return new LightingState(enabled, color, intensity,
                 lerpAngle(from.pan(), to.pan(), t), lerp(from.tilt(), to.tilt(), t),
                 lerp(from.angle(), to.angle(), t), lerp(from.length(), to.length(), t),
                 to.beamCount(), lerp(from.fanAngle(), to.fanAngle(), t),
                 lerp(from.fanRoll(), to.fanRoll(), t), lerp(from.thickness(), to.thickness(), t),
-                to.laserSheet(), to.effect(), to.revision());
+                to.laserSheet(), to.effect(), to.revision(), to.followTarget());
     }
 
     private static double lerp(double a, double b, double t) { return a + (b - a) * t; }
@@ -212,7 +225,7 @@ public final class FixtureAnimation {
         lastFrameNanos = 0L;
     }
 
-    private record Transition(LightingState from, LightingState target, double start) {}
+    private record Transition(LightingState from, LightingState target, double start, double durationMs) {}
 
     private static final class FollowSmooth {
         double pan;

@@ -13,6 +13,7 @@ public final class StageManager {
     private final SceneManager scenes;
     private final SharedConsoleRegistry sharedConsoles;
     private java.util.function.Consumer<String> onDeleteStage;
+    private long revision;
 
     public StageManager(ShowDocument document, FixtureManager fixtures, SceneManager scenes,
                         SharedConsoleRegistry sharedConsoles) {
@@ -29,6 +30,8 @@ public final class StageManager {
     public List<Stage> all() {
         return List.copyOf(document.stages);
     }
+
+    public long revision() { return revision; }
 
     public Stage find(String stageId) {
         if (stageId == null || stageId.isEmpty()) return null;
@@ -56,6 +59,7 @@ public final class StageManager {
         }
         var stage = new Stage(UUID.randomUUID(), name, System.currentTimeMillis());
         document.stages.add(stage);
+        revision++;
         fixtures.ensureStageControllers(stage.id().toString());
         return stage;
     }
@@ -76,6 +80,7 @@ public final class StageManager {
         if (target == null) throw new IllegalArgumentException("stage_not_found");
         var updated = new Stage(target.id(), name, target.createdAt());
         document.stages.set(idx, updated);
+        revision++;
         return updated;
     }
 
@@ -93,6 +98,7 @@ public final class StageManager {
         if (target == null) throw new IllegalArgumentException("stage_not_found");
         String stageId = target.id().toString();
         document.stages.remove(idx);
+        revision++;
         int unbound = fixtures.unbindStage(stageId);
         if (onDeleteStage != null) onDeleteStage.accept(stageId);
         scenes.deleteByStage(stageId);

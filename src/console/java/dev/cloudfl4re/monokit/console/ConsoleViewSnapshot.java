@@ -8,7 +8,7 @@ import java.util.Map;
 
 public final class ConsoleViewSnapshot {
     private static final Map<String, JsonElement> DEFAULTS = Map.of(
-            "stages", new JsonArray(), "fixtures", new JsonArray(), "scenes", new JsonArray(),
+            "stages", new JsonArray(), "fixtures", new JsonArray(), "scenes", new JsonArray(), "shows", new JsonArray(),
             "players", new JsonArray(), "clients", new JsonArray(), "stageControllers", new JsonObject());
 
     private final long version;

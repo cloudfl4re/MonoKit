@@ -23,6 +23,11 @@ public final class FixtureRecord {
     public transient boolean loaded;
     public transient boolean holdStrobe;
     public transient boolean instantSwitch;
+    public transient boolean streamSmooth;
+    public transient LightingState showCue;
+    public transient LightingState showOutput;
+    public transient boolean showInstant;
+    public transient boolean showStreamSmooth;
     public transient int seq;
     public transient boolean followActive;
     public transient boolean followSuppressed;
@@ -64,6 +69,15 @@ public final class FixtureRecord {
     }
 
     public FixtureKind type() { return FixtureKind.valueOf(kind.toUpperCase(java.util.Locale.ROOT)); }
+
+    public LightingState currentState() { return showOutput == null ? state : showOutput; }
+
+    public void clearShow() {
+        showCue = null;
+        showOutput = null;
+        showInstant = false;
+        showStreamSmooth = false;
+    }
 
     public void setState(LightingState value) {
         state = value.normalized(type());

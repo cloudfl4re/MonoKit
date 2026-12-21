@@ -23,6 +23,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -40,7 +41,12 @@ public final class HttpGateway implements Gateway {
     private final NioEventLoopGroup workers = new NioEventLoopGroup(2);
     private final DefaultChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     private final ConcurrentHashMap<String, FailureBucket> authFailures = new ConcurrentHashMap<>();
+    private final Set<String> sessions = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+
+    @Override public boolean connected(String sessionId) {
+        return sessions.contains(sessionId);
+    }
 
     @Override
     public void start(String host, int port, Supplier<String> snapshot,
@@ -65,6 +71,7 @@ public final class HttpGateway implements Gateway {
     public void close() {
         closed = true;
         channels.close();
+        sessions.clear();
         authFailures.clear();
         acceptors.shutdownGracefully(0, 2, TimeUnit.SECONDS);
         workers.shutdownGracefully(0, 2, TimeUnit.SECONDS);
@@ -164,8 +171,9 @@ public final class HttpGateway implements Gateway {
         }
 
         private void startSession(ChannelHandlerContext context) {
-            if (connected || !context.channel().isActive()) return;
+            if (closed || connected || !context.channel().isActive()) return;
             connected = true;
+            sessions.add(sessionId);
             lastRead = System.currentTimeMillis();
             if (deadline != null) deadline.cancel(false);
             context.writeAndFlush(new TextWebSocketFrame("{\"type\":\"authenticated\",\"version\":1,\"sessionId\":\"" + sessionId + "\"}"));
@@ -327,6 +335,7 @@ public final class HttpGateway implements Gateway {
             if (heartbeat != null) heartbeat.cancel(false);
             if (deadline != null) deadline.cancel(false);
             if (connected) {
+                sessions.remove(sessionId);
                 commands.accept("{\"version\":1,\"requestId\":\"_disconnect\",\"_internal\":true,\"_session\":\"" + sessionId
                         + "\",\"op\":\"session.disconnect\",\"data\":{}}", ignored -> {});
             }

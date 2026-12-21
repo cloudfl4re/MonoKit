@@ -5,19 +5,26 @@ import com.google.gson.JsonParser;
 import dev.cloudfl4re.monokit.config.MessageCatalog;
 import dev.cloudfl4re.monokit.config.ServerSettings;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
+import dev.cloudfl4re.monokit.model.Stage;
 import dev.cloudfl4re.monokit.server.SubscriptionManager;
+import dev.cloudfl4re.monokit.show.ShowManager;
+import dev.cloudfl4re.monokit.util.TaskScheduler;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.Consumer;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 
 public final class ConsoleDispatcher {
     private static final Set<String> KNOWN_ERRORS = Set.of(
-            "not_found", "invalid", "scene_limit",
+            "not_found", "invalid", "scene_limit", "show_limit", "show_idle", "show_busy", "show_active", "show_targets",
             "stage_limit", "stage_duplicate", "stage_not_found",
+            "pyro_unavailable", "direction_locked", "parameter", "empty", "group_name", "group_limit", "name", "pyro_binder_given",
             "fixture_unbound", "stage_mismatch", "player_required", "denied", "udp_unavailable");
 
     private final FixtureManager fixtures;
@@ -34,11 +41,22 @@ public final class ConsoleDispatcher {
     private final SubscriptionManager subscriptions;
     private final Supplier<ServerSettings.Snapshot> settingsSupplier;
     private final Runnable changed;
+    private final PyroBridgeClient pyroBridge;
+    private final TaskScheduler scheduler;
 
     public ConsoleDispatcher(FixtureManager fixtures, FixtureWorld world, GroupManager groups, SceneManager scenes,
                              StageManager stages, MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
                              FixtureItems items, MessageCatalog messages, SubscriptionManager subscriptions,
                              Supplier<ServerSettings.Snapshot> settingsSupplier, Runnable changed) {
+        this(fixtures, world, groups, scenes, stages, microphones, sharedConsoles, items, messages, subscriptions,
+                settingsSupplier, changed, null, null);
+    }
+
+    public ConsoleDispatcher(FixtureManager fixtures, FixtureWorld world, GroupManager groups, SceneManager scenes,
+                             StageManager stages, MicrophoneManager microphones, SharedConsoleRegistry sharedConsoles,
+                             FixtureItems items, MessageCatalog messages, SubscriptionManager subscriptions,
+                             Supplier<ServerSettings.Snapshot> settingsSupplier, Runnable changed,
+                             PyroBridgeClient pyroBridge, TaskScheduler scheduler) {
         this.fixtures = fixtures;
         this.world = world;
         this.groups = groups;
@@ -51,9 +69,20 @@ public final class ConsoleDispatcher {
         this.subscriptions = subscriptions;
         this.settingsSupplier = settingsSupplier;
         this.changed = changed;
+        this.pyroBridge = pyroBridge;
+        this.scheduler = scheduler;
     }
 
     public String execute(String json) {
+        return dispatch(json, null, null);
+    }
+
+    public void execute(String json, ShowManager shows, Consumer<String> response) {
+        String immediate = dispatch(json, shows, response);
+        if (immediate != null) response.accept(immediate);
+    }
+
+    private String dispatch(String json, ShowManager shows, Consumer<String> response) {
         var reply = new JsonObject();
         reply.addProperty("type", "result");
         try {
@@ -67,6 +96,16 @@ public final class ConsoleDispatcher {
             JsonObject data = request.getAsJsonObject("data");
             boolean persist = true;
             switch (op) {
+                case "show.upload", "show.play", "show.pause", "show.stop", "show.seek", "show.nudge", "show.delete" -> {
+                    if (shows == null || callerSession.isBlank()) throw new IllegalArgumentException("invalid");
+                    shows.request(callerSession, op, data, error -> {
+                        reply.addProperty("ok", error == null);
+                        if (error != null) reply.addProperty("message", messages.text(error));
+                        reply.addProperty("revision", fixtures.revision());
+                        response.accept(reply.toString());
+                    });
+                    return null;
+                }
                 case "stage.create" -> {
                     var created = stages.create(data.get("name").getAsString());
                     reply.addProperty("stageId", created.id().toString());
@@ -86,7 +125,35 @@ public final class ConsoleDispatcher {
                     reply.addProperty("message", giveBinder(data));
                     persist = false;
                 }
+                case "pyro.patch", "pyro.fire", "pyro.hold", "pyro.perform", "pyro.timing", "pyro.rename",
+                     "pyro.setGroup", "pyro.giveBinder" -> {
+                    requirePyro();
+                    PyroPatch.rejectDirections(request);
+                    PyroPatch.rejectDirections(data);
+                    var rawPatch = data.get("patch");
+                    if (rawPatch != null && !rawPatch.isJsonNull() && !rawPatch.isJsonObject()) throw new IllegalArgumentException("parameter");
+                    var patch = parsePyroPatch(rawPatch != null && rawPatch.isJsonObject() ? rawPatch.getAsJsonObject() : null);
+                    if ("pyro.giveBinder".equals(op)) {
+                        var stage = stages.require(optStr(data, "stageId", optStr(data, "id", "")));
+                        String name = optStr(data, "player", "");
+                        if (name.isEmpty() || Bukkit.getServer() == null) throw new IllegalArgumentException("player_required");
+                        var player = Bukkit.getPlayerExact(name);
+                        if (player == null) throw new IllegalArgumentException("player_required");
+                        if (TaskScheduler.isFolia() && !Bukkit.isOwnedByCurrentRegion(player)) {
+                            if (response == null) throw new IllegalArgumentException("invalid");
+                            reply.addProperty("revision", fixtures.revision());
+                            scheduler.later(player, () -> completePyroBinder(stage, player, reply, response),
+                                    () -> completePyroBinder(stage, null, reply, response));
+                            return null;
+                        }
+                        reply.addProperty("message", givePyroBinder(stage, player));
+                    } else {
+                        controlPyro(op, requireStageId(data), callerSession, data, patch);
+                    }
+                    persist = false;
+                }
                 case "fixture.patch" -> patch(data);
+                case "fixture.patchBatch" -> patchBatch(data);
                 case "speaker.patch" -> patchSpeaker(data);
                 case "mic.patch" -> patchMic(data);
                 case "mic.kick" -> {
@@ -135,7 +202,9 @@ public final class ConsoleDispatcher {
                         throw new IllegalArgumentException("invalid");
                     }
                     fixtures.clearHoldStrobes(callerSession);
+                    if (pyroBridge != null && pyroBridge.available()) pyroBridge.clearLiveSession(callerSession);
                     sharedConsoles.unregisterSession(callerSession);
+                    if (shows != null) shows.disconnect(callerSession);
                     sharedConsoles.removeBySession(callerSession);
                     if (subscriptions != null) subscriptions.unsubscribeExternal(callerSession);
                     persist = false;
@@ -234,12 +303,80 @@ public final class ConsoleDispatcher {
             reply.addProperty("ok", true);
             reply.addProperty("revision", fixtures.revision());
         } catch (RuntimeException exception) {
-            String code = exception.getMessage();
-            if (code == null || !KNOWN_ERRORS.contains(code)) code = "invalid";
-            reply.addProperty("ok", false);
-            reply.addProperty("message", messages.text(code));
+            fail(reply, exception);
         }
         return reply.toString();
+    }
+
+    private void fail(JsonObject reply, RuntimeException exception) {
+        String code = exception.getMessage();
+        if (code == null || !KNOWN_ERRORS.contains(code)) code = "invalid";
+        reply.addProperty("ok", false);
+        reply.addProperty("message", messages.text(code));
+    }
+
+    private void requirePyro() {
+        if (pyroBridge == null || !pyroBridge.available()) throw new IllegalArgumentException("pyro_unavailable");
+    }
+
+    static Map<String, String> parsePyroPatch(JsonObject obj) {
+        return PyroPatch.parse(obj);
+    }
+
+    private static List<String> pyroIds(JsonObject data) {
+        var ids = new ArrayList<String>();
+        for (var id : data.getAsJsonArray("ids")) {
+            if (!id.isJsonPrimitive() || !id.getAsJsonPrimitive().isString() || id.getAsString().isBlank()) {
+                throw new IllegalArgumentException("parameter");
+            }
+            ids.add(id.getAsString());
+        }
+        if (ids.isEmpty()) throw new IllegalArgumentException("empty");
+        return ids;
+    }
+
+    private void controlPyro(String op, String stageId, String session, JsonObject data, Map<String, String> patch) {
+        String error = switch (op) {
+            case "pyro.patch" -> {
+                if (!data.has("patch")) throw new IllegalArgumentException("parameter");
+                yield pyroBridge.patchDevices(stageId, pyroIds(data), patch);
+            }
+            case "pyro.fire" -> pyroBridge.fireDevices(stageId, pyroIds(data), patch);
+            case "pyro.hold" -> {
+                if (session.isBlank()) throw new IllegalArgumentException("invalid");
+                yield pyroBridge.setLiveHold(session, stageId, pyroIds(data), data.get("active").getAsBoolean(), patch);
+            }
+            case "pyro.perform" -> pyroBridge.performChannel(stageId, optStr(data, "kind", ""), data.get("op").getAsString(),
+                    optStr(data, "mode", ""), data.has("enabled") && data.get("enabled").getAsBoolean());
+            case "pyro.timing" -> pyroBridge.setTiming(stageId, data.get("kind").getAsString(), data.get("op").getAsString(),
+                    data.get("value").getAsBigDecimal().intValueExact());
+            case "pyro.rename" -> pyroBridge.renameDevice(stageId, data.get("id").getAsString(), data.get("name").getAsString());
+            case "pyro.setGroup" -> pyroBridge.setGroup(stageId, pyroIds(data), data.get("group").getAsString());
+            default -> throw new IllegalArgumentException("invalid");
+        };
+        checkPyroError(error);
+    }
+
+    private static void checkPyroError(String error) {
+        if (error != null && !error.isEmpty()) throw new IllegalArgumentException(error);
+    }
+
+    private String givePyroBinder(Stage stage, Player player) {
+        if (player == null || !player.isOnline()) throw new IllegalArgumentException("player_required");
+        if (!player.hasPermission("monokit.build")) throw new IllegalArgumentException("denied");
+        String name = player.getName();
+        checkPyroError(pyroBridge.giveBinder(stage.id().toString(), stage.name(), name));
+        return messages.text("pyro_binder_given", name, stage.name());
+    }
+
+    private void completePyroBinder(Stage stage, Player player, JsonObject reply, Consumer<String> response) {
+        try {
+            reply.addProperty("message", givePyroBinder(stage, player));
+            reply.addProperty("ok", true);
+        } catch (RuntimeException exception) {
+            fail(reply, exception);
+        }
+        response.accept(reply.toString());
     }
 
     private String giveBinder(JsonObject data) {
@@ -281,10 +418,59 @@ public final class ConsoleDispatcher {
         long now = System.currentTimeMillis();
         var body = data.getAsJsonObject("patch");
         boolean instant = body.has("instant") && body.get("instant").isJsonPrimitive() && body.get("instant").getAsBoolean();
+        boolean stream = body.has("stream") && body.get("stream").isJsonPrimitive() && body.get("stream").getAsBoolean();
         for (var id : targetIds) {
             changes.put(id, editor.apply(fixtures.require(id).state, body, now));
         }
-        changes.forEach((id, next) -> fixtures.require(id).instantSwitch = instant);
+        changes.forEach((id, next) -> {
+            var record = fixtures.require(id);
+            record.instantSwitch = instant;
+            record.streamSmooth = !instant && stream;
+        });
+        fixtures.setBatch(changes);
+    }
+
+    private void patchBatch(JsonObject data) {
+        if (data == null || !data.has("entries") || !data.get("entries").isJsonArray()) {
+            throw new IllegalArgumentException("invalid");
+        }
+        var entries = data.getAsJsonArray("entries");
+        if (entries.isEmpty() || entries.size() > 128) {
+            throw new IllegalArgumentException("invalid");
+        }
+        String defaultStageId = optStageId(data);
+        var changes = new java.util.LinkedHashMap<UUID, dev.cloudfl4re.monokit.model.LightingState>();
+        var instants = new java.util.HashMap<UUID, Boolean>();
+        var streams = new java.util.HashMap<UUID, Boolean>();
+        long now = System.currentTimeMillis();
+        for (var element : entries) {
+            if (!element.isJsonObject()) throw new IllegalArgumentException("invalid");
+            var entry = element.getAsJsonObject();
+            String entryStageId = optStageId(entry);
+            if (entryStageId.isEmpty()) entryStageId = defaultStageId;
+            var targetIds = stageFixtureIds(entry, entryStageId);
+            if (targetIds.isEmpty() || targetIds.size() > 4096 || targetIds.stream().distinct().count() != targetIds.size()) {
+                throw new IllegalArgumentException("invalid");
+            }
+            if (!entry.has("patch") || !entry.get("patch").isJsonObject()) {
+                throw new IllegalArgumentException("invalid");
+            }
+            var body = entry.getAsJsonObject("patch");
+            boolean instant = body.has("instant") && body.get("instant").isJsonPrimitive() && body.get("instant").getAsBoolean();
+            boolean stream = body.has("stream") && body.get("stream").isJsonPrimitive() && body.get("stream").getAsBoolean();
+            for (var id : targetIds) {
+                var base = changes.containsKey(id) ? changes.get(id) : fixtures.require(id).state;
+                changes.put(id, editor.apply(base, body, now));
+                instants.put(id, instant);
+                streams.put(id, !instant && stream);
+                if (changes.size() > 4096) throw new IllegalArgumentException("invalid");
+            }
+        }
+        changes.forEach((id, next) -> {
+            var record = fixtures.require(id);
+            record.instantSwitch = instants.getOrDefault(id, false);
+            record.streamSmooth = streams.getOrDefault(id, false);
+        });
         fixtures.setBatch(changes);
     }
 
