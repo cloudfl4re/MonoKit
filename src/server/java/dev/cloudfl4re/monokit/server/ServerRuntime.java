@@ -38,6 +38,7 @@ public final class ServerRuntime implements AutoCloseable {
     private final StageManager stages;
     private final FixtureItems items;
     private final FixtureWorld world;
+    private final BinderSelections binderSelections = new BinderSelections();
     private final VoiceBridgeClient voiceBridge;
     private final PyroBridgeClient pyroBridge;
     private long syncedPyroRevision = -1;
@@ -163,7 +164,8 @@ public final class ServerRuntime implements AutoCloseable {
     public void login(Player player){if(!closed)subscriptions.login(player,settings);}
     public void syncViewer(Player player, boolean directory){if(!closed)subscriptions.sync(player,settings,directory);}
     public void requestBridgeFallback(Player player, boolean directory, long clientTime){if(!closed)subscriptions.requestBridgeFallback(player,settings,directory,clientTime);}
-    public void logout(UUID id){microphones.releasePlayer(id);subscriptions.logout(id);}
+    public void logout(UUID id){binderSelections.take(id);microphones.releasePlayer(id);subscriptions.logout(id);}
+    public BinderSelections binderSelections(){return binderSelections;}
     public FixtureItems items(){return items;}
     public FixtureManager fixtures(){return fixtures;}
     public StageManager stages(){return stages;}
@@ -205,13 +207,14 @@ public final class ServerRuntime implements AutoCloseable {
             var next=loaded;String failure=error;
             if(!closed)scheduler.execute(() -> {
                 if(closed)return;
-                if(next!=null){var old=settings;settings=new ServerSettings.Snapshot(old.webBind(),old.webPort(),next.wsEndpoint(),old.udpEnabled(),old.udpBind(),old.udpPort(),next.advertisedHost(),next.advertisedPort(),next.viewRange(),next.fixtureLimit(),next.wsSecret());message(sender,"reloaded");}
+                if(next!=null){binderSelections.clear();var old=settings;settings=new ServerSettings.Snapshot(old.webBind(),old.webPort(),next.wsEndpoint(),old.udpEnabled(),old.udpBind(),old.udpPort(),next.advertisedHost(),next.advertisedPort(),next.viewRange(),next.fixtureLimit(),next.wsSecret());message(sender,"reloaded");}
                 else message(sender,"reload_failed",failure);
             });
         });
     }
     @Override public void close(){
         closed=true;
+        binderSelections.clear();
         shows.close();
         pyroBridge.close();
         consoleStorage.submit(sharedConsoles.encodePersisted());

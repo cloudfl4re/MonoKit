@@ -11,6 +11,7 @@ import dev.cloudfl4re.monokit.service.SharedConsoleRegistry;
 import dev.cloudfl4re.monokit.service.StageManager;
 import dev.cloudfl4re.monokit.show.ShowManager;
 import java.util.Comparator;
+import java.util.HashMap;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -36,7 +37,9 @@ public final class ConsoleSnapshot {
         result.addProperty("webStatus", webStatus);
         result.addProperty("udpPort", udpPort);
         var values = new JsonArray();
+        var counts = new HashMap<String, Integer>();
         fixtures.controllable().forEach(fixture -> {
+            if (fixture.stageId != null && !fixture.stageId.isEmpty()) counts.merge(fixture.stageId, 1, Integer::sum);
             var value = gson.toJsonTree(fixture).getAsJsonObject();
             if (fixture.showOutput != null) value.add("state", gson.toJsonTree(fixture.showOutput));
             value.addProperty("stageId", fixture.stageId == null ? "" : fixture.stageId);
@@ -104,7 +107,7 @@ public final class ConsoleSnapshot {
             value.addProperty("id", sid);
             value.addProperty("name", stage.name());
             value.addProperty("createdAt", stage.createdAt());
-            value.addProperty("fixtures", fixtures.countInStage(sid));
+            value.addProperty("fixtures", counts.getOrDefault(sid, 0));
             value.addProperty("pyroDevices", pyroAvailable ? pyroBridge.countDevicesInStage(sid) : 0);
             stageArray.add(value);
         });

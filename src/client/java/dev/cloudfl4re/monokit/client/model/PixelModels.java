@@ -254,12 +254,8 @@ public final class PixelModels extends SimplePreparableReloadListener<Map<Fixtur
         if (data.length == 0) return null;
         var buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.NEW_ENTITY);
         for (int i = 0; i < data.length; i += PixelModel.VERTEX_STRIDE) {
-            buffer.addVertex(data[i], data[i + 1], data[i + 2])
-                    .setColor(255, 255, 255, 255)
-                    .setUv(data[i + 3], data[i + 4])
-                    .setOverlay(OverlayTexture.NO_OVERLAY)
-                    .setLight(0)
-                    .setNormal(data[i + 5], data[i + 6], data[i + 7]);
+            buffer.addVertex(data[i], data[i + 1], data[i + 2], 0xffffffff, data[i + 3], data[i + 4],
+                    OverlayTexture.NO_OVERLAY, 0, data[i + 5], data[i + 6], data[i + 7]);
         }
         var mesh = buffer.build();
         if (mesh == null) return null;

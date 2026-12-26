@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -27,6 +28,8 @@ public final class SubscriptionManager {
     private static final int MAX_EXTERNAL_VIEWERS = 32;
     private static final long EXTERNAL_IDLE_TIMEOUT_MS = 60_000L;
     private static final long SERVER_UDP_FALLBACK_GRACE_MS = 3_500L;
+    private static final int AUDIO_PAGE_SIZE = 24;
+    private static final int CLIENT_DIRECTORY_LIMIT = 4096;
     private final JavaPlugin plugin;
     private final UdpServer udp;
     private final FixtureManager fixtures;
@@ -117,7 +120,7 @@ public final class SubscriptionManager {
         String safeDim = dimension == null ? "" : dimension.trim();
         UdpSession session = udp.createExternal(safeLabel);
         ExternalViewer viewer = new ExternalViewer(wsSessionId, session, safeStage, safeDim, now);
-        viewer.session.updates = computeExternalUpdates(viewer);
+        viewer.session.updates = computeExternalUpdates(viewer, this::render);
         externalViewers.put(wsSessionId, viewer);
 
         var result = new JsonObject();
@@ -149,17 +152,25 @@ public final class SubscriptionManager {
         }
     }
 
-    private List<RenderUpdate> computeExternalUpdates(ExternalViewer viewer) {
+    private RenderUpdate render(FixtureRecord fixture) {
+        return new RenderUpdate(fixture.id, fixtures.renderState(fixture));
+    }
+
+    private List<RenderUpdate> computeExternalUpdates(ExternalViewer viewer, Function<FixtureRecord, RenderUpdate> render) {
         return fixtures.all().stream()
                 .filter(f -> (viewer.stageId.isEmpty() || viewer.stageId.equals(f.stageId))
                         && (viewer.dimension.isEmpty() || viewer.dimension.equals(f.dimension)))
-                .map(f -> new RenderUpdate(f.id, fixtures.renderState(f)))
+                .map(render)
                 .toList();
     }
 
     public void update(int range){
         long now = System.currentTimeMillis();
         boolean udpUp = udpAvailable();
+        var rendered = new HashMap<UUID, RenderUpdate>();
+        Function<FixtureRecord, RenderUpdate> renderOnce = f -> rendered.computeIfAbsent(f.id, id -> render(f));
+        List<MicrophoneManager.MicView> allMics = null;
+        List<UUID> micIds = null;
         for(var player:Bukkit.getOnlinePlayers()){
             var viewer=viewers.get(player.getUniqueId());if(viewer==null)continue;
             String dimension=player.getWorld().getKey().toString();var position=player.getLocation();
@@ -204,7 +215,7 @@ public final class SubscriptionManager {
                     }
                 }
             }
-            var updates = visible.stream().map(f -> new RenderUpdate(f.id,fixtures.renderState(f))).toList();
+            var updates = visible.stream().map(renderOnce).toList();
             viewer.session.updates = updates;
             boolean udpConnected = udpUp && viewer.session.connected(now);
             if (udpConnected) {
@@ -219,12 +230,18 @@ public final class SubscriptionManager {
                 syncBridgeStates(player, viewer, updates, ids, now, justActivated);
             }
             syncSpeakers(player, viewer, dimension, position, Math.max(range, 192));
-            syncMics(player, viewer);
+            if (microphones != null) {
+                if (allMics == null) {
+                    allMics = microphones.views();
+                    micIds = allMics.stream().map(MicrophoneManager.MicView::id).toList();
+                }
+                syncMics(player, viewer, allMics, micIds);
+            }
         }
         if (!externalViewers.isEmpty()) {
             pruneExpiredExternal(now);
             for (ExternalViewer ext : externalViewers.values()) {
-                ext.session.updates = computeExternalUpdates(ext);
+                ext.session.updates = computeExternalUpdates(ext, renderOnce);
             }
         }
     }
@@ -276,35 +293,51 @@ public final class SubscriptionManager {
         var visible = fixtures.allSpeakers().stream().filter(f -> f.loaded && f.dimension.equals(dimension)
                 && square(f.x + .5 - position.getX()) + square(f.y + .5 - position.getY()) + square(f.z + .5 - position.getZ()) <= maxDistSq).toList();
         var ids = visible.stream().map(f -> f.id).toList();
-        if (!ids.equals(viewer.speakerDirectory)) {
-            viewer.sentSpeakerRevision.clear();
-            long batch = ++generation;
-            for (int offset = 0; offset < Math.max(1, visible.size()); offset += 24) {
-                var message = new JsonObject();
-                message.addProperty("type", "speakers");
-                message.addProperty("generation", batch);
-                message.addProperty("reset", offset == 0);
-                message.addProperty("last", offset + 24 >= visible.size());
-                var entries = new JsonArray();
-                for (int i = offset; i < Math.min(offset + 24, visible.size()); i++) {
-                    var f = visible.get(i);
-                    entries.add(encodeSpeakerEntry(f));
-                    viewer.sentSpeakerRevision.put(f.id, f.speakerState().revision());
+        if (ids.equals(viewer.speakerDirectory)) {
+            var changed = new ArrayList<FixtureRecord>();
+            int stageSpeakers = 0;
+            for (var f : visible) {
+                if (f.speakerState().revision() != viewer.sentSpeakerRevision.getOrDefault(f.id, -1L)) {
+                    changed.add(f);
+                    if (!f.type().isRoomSpeaker()) stageSpeakers++;
                 }
-                message.add("entries", entries);
-                send(player, message);
             }
-            viewer.speakerDirectory = ids;
-            return;
-        }
-        for (var f : visible) {
-            long rev = f.speakerState().revision();
-            if (rev != viewer.sentSpeakerRevision.getOrDefault(f.id, -1L)) {
+            boolean resend = preferDirectory(visible.size(), stageSpeakers);
+            for (var f : changed) {
+                if (resend && !f.type().isRoomSpeaker()) continue;
                 var message = encodeSpeakerEntry(f);
                 message.addProperty("type", "speaker");
                 send(player, message);
-                viewer.sentSpeakerRevision.put(f.id, rev);
+                viewer.sentSpeakerRevision.put(f.id, f.speakerState().revision());
             }
+            if (!resend) return;
+        }
+        viewer.sentSpeakerRevision.clear();
+        sendAudioDirectory(player, "speakers", visible, f -> {
+            viewer.sentSpeakerRevision.put(f.id, f.speakerState().revision());
+            return encodeSpeakerEntry(f);
+        });
+        viewer.speakerDirectory = ids;
+    }
+
+    private static boolean preferDirectory(int total, int changed) {
+        return total <= CLIENT_DIRECTORY_LIMIT && changed >= AUDIO_PAGE_SIZE && changed * 4 >= total;
+    }
+
+    private <T> void sendAudioDirectory(Player player, String type, List<T> devices, Function<T, JsonObject> encode) {
+        long batch = ++generation;
+        for (int offset = 0; offset < Math.max(1, devices.size()); offset += AUDIO_PAGE_SIZE) {
+            var message = new JsonObject();
+            message.addProperty("type", type);
+            message.addProperty("generation", batch);
+            message.addProperty("reset", offset == 0);
+            message.addProperty("last", offset + AUDIO_PAGE_SIZE >= devices.size());
+            var entries = new JsonArray();
+            for (int i = offset; i < Math.min(offset + AUDIO_PAGE_SIZE, devices.size()); i++) {
+                entries.add(encode.apply(devices.get(i)));
+            }
+            message.add("entries", entries);
+            send(player, message);
         }
     }
 
@@ -329,39 +362,28 @@ public final class SubscriptionManager {
         return value;
     }
 
-    private void syncMics(Player player, Viewer viewer) {
-        if (microphones == null) return;
-        var allMics = microphones.views();
-        var ids = allMics.stream().map(MicrophoneManager.MicView::id).toList();
-        if (!ids.equals(viewer.micDirectory)) {
-            viewer.sentMicRevision.clear();
-            long batch = ++generation;
-            for (int offset = 0; offset < Math.max(1, allMics.size()); offset += 24) {
-                var message = new JsonObject();
-                message.addProperty("type", "mics");
-                message.addProperty("generation", batch);
-                message.addProperty("reset", offset == 0);
-                message.addProperty("last", offset + 24 >= allMics.size());
-                var entries = new JsonArray();
-                for (int i = offset; i < Math.min(offset + 24, allMics.size()); i++) {
-                    var m = allMics.get(i);
-                    entries.add(encodeMicEntry(m));
+    private void syncMics(Player player, Viewer viewer, List<MicrophoneManager.MicView> allMics, List<UUID> ids) {
+        if (ids.equals(viewer.micDirectory)) {
+            var changed = new ArrayList<MicrophoneManager.MicView>();
+            for (var m : allMics) {
+                if (m.revision() != viewer.sentMicRevision.getOrDefault(m.id(), -1L)) changed.add(m);
+            }
+            if (!preferDirectory(allMics.size(), changed.size())) {
+                for (var m : changed) {
+                    var message = encodeMicEntry(m);
+                    message.addProperty("type", "mic");
+                    send(player, message);
                     viewer.sentMicRevision.put(m.id(), m.revision());
                 }
-                message.add("entries", entries);
-                send(player, message);
-            }
-            viewer.micDirectory = ids;
-            return;
-        }
-        for (var m : allMics) {
-            if (m.revision() != viewer.sentMicRevision.getOrDefault(m.id(), -1L)) {
-                var message = encodeMicEntry(m);
-                message.addProperty("type", "mic");
-                send(player, message);
-                viewer.sentMicRevision.put(m.id(), m.revision());
+                return;
             }
         }
+        viewer.sentMicRevision.clear();
+        sendAudioDirectory(player, "mics", allMics, m -> {
+            viewer.sentMicRevision.put(m.id(), m.revision());
+            return encodeMicEntry(m);
+        });
+        viewer.micDirectory = ids;
     }
 
     private static JsonObject encodeMicEntry(MicrophoneManager.MicView m) {

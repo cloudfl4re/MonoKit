@@ -16,12 +16,27 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
+import org.joml.Quaternionf;
 
 public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<FixtureBlockEntity> {
+    private static final Quaternionf[] YAW = new Quaternionf[Direction.values().length];
+    private static final Quaternionf WALL = Axis.XP.rotationDegrees(-90f);
+    private static final Quaternionf VERTICAL = Axis.ZP.rotationDegrees(90f);
+    private static final Quaternionf CORNER_WALL = Axis.ZP.rotationDegrees(-90f);
+    private static final Quaternionf CEILING = Axis.ZP.rotationDegrees(180f);
+    private final PoseStack modelPose = new PoseStack();
+
+    static {
+        for (var direction : Direction.values()) {
+            float degrees = FixturePlacement.facingYawDegrees(direction);
+            if (degrees != 0f) YAW[direction.ordinal()] = Axis.YP.rotationDegrees(degrees);
+        }
+    }
+
     public FixtureBlockEntityRenderer(BlockEntityRendererProvider.Context context) {}
 
     @Override
-    public void render(FixtureBlockEntity entity, float partialTick, PoseStack pose,
+    public void render(FixtureBlockEntity entity, float partialTick, PoseStack parentPose,
                        MultiBufferSource buffers, int light, int overlay) {
         var blockState = entity.getBlockState();
         if (!(blockState.getBlock() instanceof FixtureBlock block)) return;
@@ -35,72 +50,51 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
         }
 
         var facing = block.facing(blockState);
-        boolean vertical = blockState.hasProperty(FixturePlacement.VERTICAL) && blockState.getValue(FixturePlacement.VERTICAL);
         var mount = blockState.hasProperty(FixturePlacement.MOUNT)
                 ? blockState.getValue(FixturePlacement.MOUNT)
                 : FixturePlacement.Mount.FLOOR;
-        var slot = blockState.hasProperty(FixturePlacement.SLOT)
-                ? blockState.getValue(FixturePlacement.SLOT)
-                : FixturePlacement.LineSlot.BOTTOM;
 
         FixtureKind renderKind = kind;
-        pose.pushPose();
-        if (kind == FixtureKind.TRUSS || kind == FixtureKind.TRUSS_VERTICAL) {
-            if (facing == Direction.UP || facing == Direction.DOWN || kind == FixtureKind.TRUSS_VERTICAL) {
-                renderKind = FixtureKind.TRUSS_VERTICAL;
-                pose.translate(0.5, facing == Direction.DOWN ? -3.0 : 0.0, 0.5);
-            } else {
-                renderKind = FixtureKind.TRUSS;
-                pose.translate(0.5, 0.0, 0.5);
-                pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-            }
-        } else if (kind.isStraightTruss()) {
-            int len = kind.trussLength();
-            if (facing == Direction.UP || facing == Direction.DOWN) {
-                pose.translate(0.5, facing == Direction.DOWN ? (0.5 - (len - 1)) : 0.5, 0.5);
-                pose.mulPose(Axis.ZP.rotationDegrees(90f));
-                pose.translate(0.0, -0.5, 0.0);
-            } else {
-                pose.translate(0.5, 0.0, 0.5);
-                pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-            }
-        } else if (kind == FixtureKind.TRUSS_CORNER) {
+        var pose = modelPose;
+        pose.last().pose().set(parentPose.last().pose());
+        pose.last().normal().set(parentPose.last().normal());
+        boolean upright = facing == Direction.UP || facing == Direction.DOWN;
+        if (kind == FixtureKind.TRUSS_VERTICAL || (kind == FixtureKind.TRUSS && upright)) {
+            renderKind = FixtureKind.TRUSS_VERTICAL;
+            pose.translate(0.5, facing == Direction.DOWN ? -3.0 : 0.0, 0.5);
+        } else if (kind.isStraightTruss() && upright) {
+            pose.translate(0.5, facing == Direction.DOWN ? (0.5 - (kind.trussLength() - 1)) : 0.5, 0.5);
+            pose.mulPose(VERTICAL);
+            pose.translate(0.0, -0.5, 0.0);
+        } else {
             pose.translate(0.5, 0.0, 0.5);
-            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-            if (mount == FixturePlacement.Mount.CEILING) {
+            var yaw = YAW[facing.ordinal()];
+            if (yaw != null) pose.mulPose(yaw);
+            if (kind == FixtureKind.TRUSS_CORNER && mount == FixturePlacement.Mount.CEILING) {
                 pose.translate(0.0, 1.0, 0.0);
-                pose.mulPose(Axis.ZP.rotationDegrees(180f));
-            } else if (mount == FixturePlacement.Mount.WALL) {
+                pose.mulPose(CEILING);
+            } else if (kind == FixtureKind.TRUSS_CORNER && mount == FixturePlacement.Mount.WALL) {
                 pose.translate(0.0, 0.5, 0.0);
-                pose.mulPose(Axis.ZP.rotationDegrees(-90f));
+                pose.mulPose(CORNER_WALL);
                 pose.translate(0.0, -0.5, 0.0);
-            }
-        } else if (kind.isSpeaker()) {
-            pose.translate(0.5, 0.0, 0.5);
-            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-            if (kind.isHangingSpeaker() && mount == FixturePlacement.Mount.CEILING) {
+            } else if (kind.isHangingSpeaker() && mount == FixturePlacement.Mount.CEILING) {
                 float height = kind == FixtureKind.LONG_SPEAKER
                         ? FixturePlacement.LONG_SPEAKER_HEIGHT
                         : FixturePlacement.SHORT_SPEAKER_HEIGHT;
                 pose.translate(0.0, 1.0 - height, 0.0);
+            } else if (kind.emitsLight()) {
+                boolean vertical = blockState.hasProperty(FixturePlacement.VERTICAL) && blockState.getValue(FixturePlacement.VERTICAL);
+                var slot = blockState.hasProperty(FixturePlacement.SLOT)
+                        ? blockState.getValue(FixturePlacement.SLOT)
+                        : FixturePlacement.LineSlot.BOTTOM;
+                applySnapTransform(pose, kind, vertical, mount, slot);
             }
-        } else if (kind.isMicStand()) {
-            pose.translate(0.5, 0.0, 0.5);
-            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-        } else {
-            pose.translate(0.5, 0.0, 0.5);
-            pose.mulPose(Axis.YP.rotationDegrees(FixturePlacement.facingYawDegrees(facing)));
-            applySnapTransform(pose, kind, vertical, mount, slot);
         }
 
         if (!IrisFixturePass.active() && !IrisFixturePass.shadowPass()
-                && StaticFixturePass.defer(renderKind, mount, anim, pose, light, overlay)) {
-            pose.popPose();
-            return;
-        }
+                && StaticFixturePass.defer(renderKind, mount, anim, pose, light, overlay)) return;
         boolean deferred = renderKind.emitsLight() && IrisFixturePass.defer(renderKind, mount, anim, pose, overlay);
         PixelModelRenderer.render(renderKind, mount, anim, pose, buffers, light, overlay, deferred, true);
-        pose.popPose();
     }
 
     private static void applySnapTransform(PoseStack pose, FixtureKind kind, boolean vertical,
@@ -108,10 +102,10 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
         if (kind == FixtureKind.PROFILE || kind == FixtureKind.FOLLOW) {
             if (mount == FixturePlacement.Mount.WALL) {
                 pose.translate(0.0, 0.5, 0.5);
-                pose.mulPose(Axis.XP.rotationDegrees(-90f));
+                pose.mulPose(WALL);
             } else if (mount == FixturePlacement.Mount.CEILING) {
                 pose.translate(0.0, 1.0, 0.0);
-                pose.mulPose(Axis.ZP.rotationDegrees(180f));
+                pose.mulPose(CEILING);
             }
         } else if (kind == FixtureKind.LASER) {
             if (mount == FixturePlacement.Mount.WALL) {
@@ -126,7 +120,7 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
                         ? FixturePlacement.Q7_CENTER_Y
                         : FixturePlacement.Q7_PIVOT_Y;
                 pose.translate(0.0, 0.5, dz);
-                pose.mulPose(Axis.ZP.rotationDegrees(90f));
+                pose.mulPose(VERTICAL);
                 pose.translate(0.0, -pivotY, 0.0);
             } else {
                 float dy = switch (mount) {
@@ -148,7 +142,7 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
                         ? FixturePlacement.LINE_CENTER_Y
                         : FixturePlacement.LINE_PIVOT_Y;
                 pose.translate(dx, 0.5, dz);
-                pose.mulPose(Axis.ZP.rotationDegrees(90f));
+                pose.mulPose(VERTICAL);
                 pose.translate(0.0, -pivotY, 0.0);
             } else if (mount == FixturePlacement.Mount.CEILING) {
                 pose.translate(0.0, FixturePlacement.LINE_CEILING_DY, 0.0);

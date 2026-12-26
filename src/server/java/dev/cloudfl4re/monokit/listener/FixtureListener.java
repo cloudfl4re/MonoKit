@@ -1,10 +1,11 @@
 package dev.cloudfl4re.monokit.listener;
 
+import dev.cloudfl4re.monokit.model.FixtureArea;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
 import dev.cloudfl4re.monokit.model.Stage;
 import dev.cloudfl4re.monokit.server.ServerRuntime;
-import dev.cloudfl4re.monokit.service.FixtureManager;
+import dev.cloudfl4re.monokit.service.BinderSelections;
 import dev.cloudfl4re.monokit.service.FixtureWorld;
 import dev.cloudfl4re.monokit.util.TaskScheduler;
 import org.bukkit.Bukkit;
@@ -26,8 +27,11 @@ import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
@@ -68,6 +72,10 @@ public final class FixtureListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
+        if (runtime.items().isStageBinder(event.getPlayer().getInventory().getItemInMainHand())) {
+            event.setCancelled(true);
+            return;
+        }
         var block = event.getBlock();
         var blockKind = runtime.items().blockKind(block.getType());
         var record = runtime.world().at(block);
@@ -92,9 +100,25 @@ public final class FixtureListener implements Listener {
     public void interact(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
         var action = event.getAction();
-        if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR) return;
         var player = event.getPlayer();
         var item = event.getItem();
+        boolean binder = runtime.items().isStageBinder(item);
+        if (action == Action.LEFT_CLICK_BLOCK && binder) {
+            if (event.isCancelled() || event.getClickedBlock() == null) return;
+            event.setCancelled(true);
+            startSelection(player, item, event.getClickedBlock());
+            return;
+        }
+        if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR) return;
+        if (binder && action == Action.RIGHT_CLICK_BLOCK && !event.isCancelled() && event.getClickedBlock() != null
+                && !player.isSneaking()) {
+            var start = runtime.binderSelections().take(player.getUniqueId());
+            if (start != null) {
+                event.setCancelled(true);
+                bindSelection(player, item, start, event.getClickedBlock());
+                return;
+            }
+        }
 
         if (runtime.items().isHandheldMic(item)) {
             var offhand = player.getInventory().getItemInOffHand();
@@ -111,7 +135,7 @@ public final class FixtureListener implements Listener {
             }
         }
 
-        if (runtime.items().isStageBinder(item) && runtime.items().isHandheldMic(player.getInventory().getItemInOffHand())
+        if (binder && runtime.items().isHandheldMic(player.getInventory().getItemInOffHand())
                 && (action == Action.RIGHT_CLICK_AIR || !isInteractiveMonoBlock(event.getClickedBlock()))) {
             event.setCancelled(true);
             handleHandheldBinder(player, player.getInventory().getItemInOffHand(), item);
@@ -202,7 +226,7 @@ public final class FixtureListener implements Listener {
             return;
         }
 
-        if (runtime.items().isStageBinder(item)) {
+        if (binder) {
             var block = event.getClickedBlock();
             var record = runtime.world().at(block);
             if (record == null && runtime.items().blockKind(block.getType()) != null) {
@@ -258,6 +282,66 @@ public final class FixtureListener implements Listener {
                 runtime.message(player, next.enabled() ? "speaker_enabled" : "speaker_muted", clickedRecord.name);
             }
         }
+    }
+
+    private void startSelection(Player player, ItemStack item, Block block) {
+        runtime.binderSelections().take(player.getUniqueId());
+        if (player.isSneaking()) {
+            runtime.message(player, "binder_area_cancel");
+            return;
+        }
+        if (!canBuild(player)) return;
+        Stage target = runtime.stages().find(runtime.items().stageBinderTargetId(item));
+        if (target == null) {
+            runtime.message(player, "stage_binder_invalid");
+            return;
+        }
+        runtime.items().refreshStageBinderMeta(item, target);
+        runtime.binderSelections().start(player.getUniqueId(), new BinderSelections.Corner(
+                block.getWorld().getUID(), target.id(), block.getX(), block.getY(), block.getZ()));
+        runtime.message(player, "binder_area_start", target.name(), block.getX(), block.getY(), block.getZ());
+    }
+
+    private void bindSelection(Player player, ItemStack item, BinderSelections.Corner start, Block end) {
+        if (!canBuild(player)) return;
+        Stage target = runtime.stages().find(runtime.items().stageBinderTargetId(item));
+        if (target == null) {
+            runtime.message(player, "stage_binder_invalid");
+            return;
+        }
+        var world = end.getWorld();
+        if (!world.getUID().equals(start.world()) || !target.id().equals(start.stage())) {
+            runtime.message(player, "binder_area_mismatch");
+            return;
+        }
+        var area = FixtureArea.between(world.getKey().toString(), start.x(), start.y(), start.z(),
+                end.getX(), end.getY(), end.getZ());
+        try {
+            var result = runtime.world().bindArea(world, area, target.id().toString(), runtime.settings().fixtureLimit());
+            if (result.changed() == 0 && result.alreadyBound() == 0) {
+                runtime.message(player, "binder_area_empty");
+                return;
+            }
+            runtime.message(player, "binder_area_done", target.name(), result.changed(), result.bound(),
+                    result.transferred(), result.alreadyBound());
+        } catch (IllegalArgumentException error) {
+            runtime.message(player, error.getMessage());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void changeSlot(PlayerItemHeldEvent event) {
+        runtime.binderSelections().take(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void swapHands(PlayerSwapHandItemsEvent event) {
+        runtime.binderSelections().take(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void death(PlayerDeathEvent event) {
+        runtime.binderSelections().take(event.getEntity().getUniqueId());
     }
 
     private boolean isInteractiveMonoBlock(Block block) {
@@ -425,6 +509,7 @@ public final class FixtureListener implements Listener {
         var record = runtime.world().owner(target);
         if (record == null) return;
         event.setCancelled(true);
+        if (runtime.items().isStageBinder(player.getInventory().getItemInMainHand())) return;
         if (canBuild(player)) runtime.world().remove(record, target.getLocation(), player.getGameMode() != GameMode.CREATIVE);
     }
 

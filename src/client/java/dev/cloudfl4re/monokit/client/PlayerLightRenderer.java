@@ -18,7 +18,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -42,6 +41,7 @@ public final class PlayerLightRenderer {
     private static final Vector3f TMP_DIR = new Vector3f();
     private static final Vector3f TMP_RIGHT = new Vector3f();
     private static final Vector3f TMP_UP = new Vector3f();
+    private static final Vector3f TMP_VERTEX = new Vector3f();
 
     private PlayerLightRenderer() {}
 
@@ -60,6 +60,7 @@ public final class PlayerLightRenderer {
     }
 
     public static void clear() {
+        pool.clear();
         capturedCount = 0;
         nonLaserActiveState = -1;
         worldEntityPass = false;
@@ -138,7 +139,7 @@ public final class PlayerLightRenderer {
         }
 
         var traces = BeamOcclusion.active();
-        var allFixtures = ClientFixtures.all();
+        var panels = ClientFixtures.panels().values();
         var camera = event.getCamera().getPosition();
         var poseEntry = event.getPoseStack().last();
         var poseMat = poseEntry.pose();
@@ -159,7 +160,7 @@ public final class PlayerLightRenderer {
             for (int i = 0; i < capturedCount; i++) {
                 var player = pool.get(i);
                 if (player.partCount == 0) continue;
-                renderPlayerLights(level, viewEntity, player, traces, allFixtures, camera, poseEntry, poseMat, normalMat,
+                renderPlayerLights(level, player, traces, panels, camera, poseEntry, poseMat, normalMat,
                         lightOriginU, lightDirU, lightRightU, lightUpU, lightConeU, lightLenU, lightColorU, stateBound);
             }
         } finally {
@@ -189,9 +190,9 @@ public final class PlayerLightRenderer {
         stateBound[0] = true;
     }
 
-    private static void renderPlayerLights(Level level, Entity viewEntity, CapturedPlayer player,
+    private static void renderPlayerLights(Level level, CapturedPlayer player,
                                            List<BeamOcclusion.Trace> traces,
-                                           Collection<ClientFixture> allFixtures,
+                                           Collection<ClientFixture> panels,
                                            Vec3 camera, PoseStack.Pose poseEntry, Matrix4f poseMat, Matrix3f normalMat,
                                            AbstractUniform lightOriginU, AbstractUniform lightDirU,
                                            AbstractUniform lightRightU, AbstractUniform lightUpU,
@@ -210,8 +211,6 @@ public final class PlayerLightRenderer {
 
         for (int t = 0; t < traces.size(); t++) {
             var trace = traces.get(t);
-            var fixture = ClientFixtures.byId(trace.fixtureId());
-            if (fixture != null && fixture.kind() == FixtureKind.LASER) continue;
             var state = trace.state();
             double brightness = state.brightness();
             if (brightness <= 0.002) continue;
@@ -220,7 +219,7 @@ public final class PlayerLightRenderer {
             var direction = trace.direction();
             double aperture = trace.aperture();
             double maxLen = state.length();
-            double tanHalf = Math.tan(Math.toRadians(Math.clamp(state.angle(), 0.1, 89.0) * 0.5));
+            double tanHalf = trace.tanHalf();
 
             if (!spotlightBoundsIntersects(origin.x, origin.y, origin.z,
                     direction.x, direction.y, direction.z,
@@ -291,22 +290,19 @@ public final class PlayerLightRenderer {
                 lightColorU.set(((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f,
                         (float) (brightness * visFactor));
             }
-            drawCapturedPlayer(player, poseEntry, poseMat);
+            drawCapturedPlayer(player, poseEntry);
         }
 
-        for (var fixture : allFixtures) {
-            var kind = fixture.kind();
-            if (kind != FixtureKind.Q7 && kind != FixtureKind.LINE) continue;
-            var state = FixtureAnimation.evaluate(fixture.id());
-            if (state == null || state.brightness() <= 0.002) continue;
-
+        double quickRange = PANEL_MAX_RANGE + bodySphereR + 1.0;
+        for (var fixture : panels) {
             var pos = fixture.pos();
-            double quickRange = PANEL_MAX_RANGE + bodySphereR + 1.0;
             double qdx = (pos.getX() + 0.5) - px;
             double qdy = (pos.getY() + 0.5) - centerY;
             double qdz = (pos.getZ() + 0.5) - pz;
             if (qdx * qdx + qdy * qdy + qdz * qdz > quickRange * quickRange) continue;
 
+            var state = FixtureAnimation.evaluate(fixture.id());
+            if (state == null || state.brightness() <= 0.002) continue;
             var origin = PanelWashMeshes.lightWorldOrigin(fixture, level);
             var forwardDir = PanelWashMeshes.facingDirection(fixture.facing());
             double fx = forwardDir.getStepX(), fy = forwardDir.getStepY(), fz = forwardDir.getStepZ();
@@ -339,7 +335,7 @@ public final class PlayerLightRenderer {
                 lightColorU.set(((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f,
                         (float) (state.brightness() * visFactor));
             }
-            drawCapturedPlayer(player, poseEntry, poseMat);
+            drawCapturedPlayer(player, poseEntry);
         }
     }
 
@@ -349,11 +345,12 @@ public final class PlayerLightRenderer {
         if (out.lengthSquared() > 1e-6f) out.normalize();
     }
 
-    private static void drawCapturedPlayer(CapturedPlayer player, PoseStack.Pose poseEntry, Matrix4f poseMat) {
+    private static void drawCapturedPlayer(CapturedPlayer player, PoseStack.Pose poseEntry) {
         for (int p = 0; p < player.partCount; p++) {
             var part = player.parts.get(p);
             int verts = part.vertexCount & ~3;
             if (verts < 4 || part.texture == null) continue;
+            if (!player.transformed) part.transform(poseEntry, verts);
             RenderSystem.setShaderTexture(0, part.texture);
             BufferBuilder buffer = Tesselator.getInstance().begin(
                     VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
@@ -364,16 +361,15 @@ public final class PlayerLightRenderer {
             for (int v = 0; v < verts; v++) {
                 int pIdx = v * 3;
                 int uIdx = v * 2;
-                int c = col[v];
-                buffer.addVertex(poseMat, pos[pIdx], pos[pIdx + 1], pos[pIdx + 2])
+                buffer.addVertex(pos[pIdx], pos[pIdx + 1], pos[pIdx + 2])
                         .setUv(uv[uIdx], uv[uIdx + 1])
-                        .setColor(FastColor.ARGB32.red(c), FastColor.ARGB32.green(c),
-                                FastColor.ARGB32.blue(c), FastColor.ARGB32.alpha(c))
-                        .setNormal(poseEntry, norm[pIdx], norm[pIdx + 1], norm[pIdx + 2]);
+                        .setColor(col[v])
+                        .setNormal(norm[pIdx], norm[pIdx + 1], norm[pIdx + 2]);
             }
             var mesh = buffer.build();
             if (mesh != null) BufferUploader.drawWithShader(mesh);
         }
+        player.transformed = true;
     }
 
     public static boolean spotlightBoundsIntersects(double originX, double originY, double originZ,
@@ -446,6 +442,7 @@ public final class PlayerLightRenderer {
         double worldX, worldY, worldZ, bbHeight, bbWidth;
         final ArrayList<CapturedPart> parts = new ArrayList<>();
         int partCount;
+        boolean transformed;
 
         void reset(double worldX, double worldY, double worldZ, double bbHeight, double bbWidth) {
             this.worldX = worldX;
@@ -454,6 +451,7 @@ public final class PlayerLightRenderer {
             this.bbHeight = bbHeight;
             this.bbWidth = bbWidth;
             this.partCount = 0;
+            this.transformed = false;
         }
 
         CapturedPart beginPart(ResourceLocation texture) {
@@ -491,6 +489,20 @@ public final class PlayerLightRenderer {
 
         void finish() {
             flushPending();
+        }
+
+        void transform(PoseStack.Pose pose, int vertices) {
+            var matrix = pose.pose();
+            for (int i = 0; i < vertices * 3; i += 3) {
+                matrix.transformPosition(pos[i], pos[i + 1], pos[i + 2], TMP_VERTEX);
+                pos[i] = TMP_VERTEX.x;
+                pos[i + 1] = TMP_VERTEX.y;
+                pos[i + 2] = TMP_VERTEX.z;
+                pose.transformNormal(norm[i], norm[i + 1], norm[i + 2], TMP_VERTEX);
+                norm[i] = TMP_VERTEX.x;
+                norm[i + 1] = TMP_VERTEX.y;
+                norm[i + 2] = TMP_VERTEX.z;
+            }
         }
 
         private void flushPending() {

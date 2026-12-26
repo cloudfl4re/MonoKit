@@ -349,6 +349,11 @@ public final class MicrophoneManager {
             }
         }
 
+        if (!handhelds.isEmpty()) updateHandheldHolders();
+        pushVoiceBridge();
+    }
+
+    private void updateHandheldHolders() {
         var nextHolders = new HashMap<UUID, Player>();
         for (var player : Bukkit.getOnlinePlayers()) {
             if (!player.hasPermission("monokit.mic")) continue;
@@ -368,8 +373,6 @@ public final class MicrophoneManager {
                 hh.setMicState(hh.micState().revised(fixtures.nextRevision()));
             }
         }
-
-        pushVoiceBridge();
     }
 
     public List<MicView> views() {

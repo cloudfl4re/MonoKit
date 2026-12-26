@@ -156,7 +156,7 @@ public final class PixelModelRenderer {
         float n00 = norm.m00(), n01 = norm.m01(), n02 = norm.m02();
         float n10 = norm.m10(), n11 = norm.m11(), n12 = norm.m12();
         float n20 = norm.m20(), n21 = norm.m21(), n22 = norm.m22();
-        int r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
+        int argb = (alpha << 24) | (color & 0xffffff);
         final int quadStride = PixelModel.VERTEX_STRIDE * 4;
         for (int i = 0; i < data.length; i += quadStride) {
             float nx = data[i + 5], ny = data[i + 6], nz = data[i + 7];
@@ -168,12 +168,8 @@ public final class PixelModelRenderer {
                 consumer.addVertex(
                         m00 * x + m10 * y + m20 * z + m30,
                         m01 * x + m11 * y + m21 * z + m31,
-                        m02 * x + m12 * y + m22 * z + m32)
-                        .setColor(r, g, b, alpha)
-                        .setUv(data[v + 3], data[v + 4])
-                        .setOverlay(overlay)
-                        .setLight(light)
-                        .setNormal(tx, ty, tz);
+                        m02 * x + m12 * y + m22 * z + m32,
+                        argb, data[v + 3], data[v + 4], overlay, light, tx, ty, tz);
             }
         }
     }

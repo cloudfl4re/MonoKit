@@ -61,8 +61,8 @@ public final class BeamRenderer {
                 if (length <= 0.01) continue;
                 var origin = trace.origin();
                 var direction = trace.direction();
-                double radius = Math.max(0.015, FixtureGeometry.beamRadiusAt(trace.aperture(), state.angle(), length));
-                double maxRadius = Math.max(radius, FixtureGeometry.beamRadiusAt(trace.aperture(), state.angle(), maxLength));
+                double radius = Math.max(0.015, trace.radiusAt(length));
+                double maxRadius = Math.max(radius, trace.radiusAt(maxLength));
                 var farBound = origin.add(direction.scale(trace.footprint() == null ? length : maxLength));
                 if (!frustum.isVisible(new AABB(origin, farBound).inflate(maxRadius + 0.5))) continue;
 
@@ -314,7 +314,7 @@ public final class BeamRenderer {
 
         double maxLength = state.length();
         double aperture = trace.aperture();
-        double tanHalf = Math.tan(Math.toRadians(Math.clamp(state.angle(), 0.1, 89.0) * 0.5));
+        double tanHalf = trace.tanHalf();
         double coneLength = maxLength;
         double planeX = 0.0, planeY = 0.0, planeZ = 0.0, planeOffset = 1.0;
         double clipScale = 1.0, clipBias = 0.0, fallbackScale = 1.0;

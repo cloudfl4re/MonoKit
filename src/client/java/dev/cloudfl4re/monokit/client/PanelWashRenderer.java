@@ -4,10 +4,7 @@ import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import dev.cloudfl4re.monokit.model.FixtureKind;
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.world.phys.AABB;
@@ -17,7 +14,6 @@ import org.joml.Matrix4f;
 public final class PanelWashRenderer {
     private static final double MAX_RENDER_DIST_SQ = 48.0 * 48.0;
     private static final Matrix4f DRAW_MODEL_VIEW = new Matrix4f();
-    private static final HashSet<UUID> LIVE_IDS = new HashSet<>();
     private static final PanelWashMeshes.BuildBudget BUILD_BUDGET = new PanelWashMeshes.BuildBudget();
     private static final PanelWashMeshes.Patch[] CACHED_OUT = new PanelWashMeshes.Patch[1];
     private static ClientFixture[] visFixtures = new ClientFixture[64];
@@ -47,8 +43,8 @@ public final class PanelWashRenderer {
         var shader = FixtureLightShaders.panelWash();
         var minecraft = Minecraft.getInstance();
         if (minecraft.level == null || shader == null) return;
-        var all = ClientFixtures.all();
-        if (all.isEmpty()) {
+        var panels = ClientFixtures.panels();
+        if (panels.isEmpty()) {
             PanelWashMeshes.clear();
             return;
         }
@@ -56,15 +52,10 @@ public final class PanelWashRenderer {
         long frame = PanelWashMeshes.nextFrame();
         var camera = event.getCamera().getPosition();
         var frustum = event.getFrustum();
-        LIVE_IDS.clear();
-        ensureCap(all.size());
+        ensureCap(panels.size());
         int visCount = 0;
         boolean anyNeedsWork = false;
-        for (var fixture : all) {
-            var kind = fixture.kind();
-            if (kind != FixtureKind.Q7 && kind != FixtureKind.LINE) continue;
-            LIVE_IDS.add(fixture.id());
-
+        for (var fixture : panels.values()) {
             var state = FixtureAnimation.evaluate(fixture.id());
             if (state == null || state.brightness() <= 0.002) continue;
 
@@ -95,7 +86,7 @@ public final class PanelWashRenderer {
         }
 
         if (visCount == 0) {
-            PanelWashMeshes.retain(LIVE_IDS);
+            PanelWashMeshes.retain(panels.keySet());
             return;
         }
 
@@ -132,7 +123,7 @@ public final class PanelWashRenderer {
         if (!anyReady) {
             Arrays.fill(visFixtures, 0, visCount, null);
             Arrays.fill(visPatches, 0, visCount, null);
-            PanelWashMeshes.retain(LIVE_IDS);
+            PanelWashMeshes.retain(panels.keySet());
             return;
         }
 
@@ -195,7 +186,7 @@ public final class PanelWashRenderer {
             RenderSystem.disableBlend();
             Arrays.fill(visFixtures, 0, visCount, null);
             Arrays.fill(visPatches, 0, visCount, null);
-            PanelWashMeshes.retain(LIVE_IDS);
+            PanelWashMeshes.retain(panels.keySet());
         }
     }
 }

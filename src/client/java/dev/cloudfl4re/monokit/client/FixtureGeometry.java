@@ -38,7 +38,11 @@ public final class FixtureGeometry {
     }
 
     public static double beamRadiusAt(double apertureRadius, double angle, double distance) {
-        return apertureRadius + distance * Math.tan(Math.toRadians(angle / 2));
+        return apertureRadius + distance * beamSlope(angle);
+    }
+
+    static double beamSlope(double angle) {
+        return Math.tan(Math.toRadians(angle * 0.5));
     }
 
     public static void computeArticulation(FixturePlacement.Mount mount, EffectEvaluator.Output state,

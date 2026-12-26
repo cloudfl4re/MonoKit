@@ -7,8 +7,12 @@ repositories { maven { url = 'https://repo.papermc.io/repository/maven-public/' 
 configurations {
     externalLibraries
     compileOnly.extendsFrom externalLibraries
+    testImplementation.extendsFrom compileOnly
 }
 dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'org.mockito:mockito-core:5.14.2'
     compileOnly files(rootProject.file('lib/api/paper-api-1.21.1.jar'))
     compileOnly 'com.google.code.gson:gson:2.10.1'
     compileOnly 'net.md-5:bungeecord-chat:1.20-R0.2-deprecated+build.18'
@@ -23,6 +27,7 @@ dependencies {
         exclude group: 'com.google.auto.service'
     }
 }
+tasks.named('test') { useJUnitPlatform() }
 def libraryManifest = tasks.register('libraryManifest') {
     inputs.files(configurations.externalLibraries)
     outputs.file(layout.buildDirectory.file('generated/libraries/monokit-libraries.json'))

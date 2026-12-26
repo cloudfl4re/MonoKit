@@ -35,7 +35,7 @@ record BeamFootprint(Vec3 center, Vec3 direction, Vec3 normal, Vec3 right, Vec3 
 
     static Envelope computeEnvelope(BeamOcclusion.Trace trace, double tanHalf) {
         var footprint = trace.footprint();
-        double hitRadius = FixtureGeometry.beamRadiusAt(trace.aperture(), trace.state().angle(), trace.length());
+        double hitRadius = trace.radiusAt(trace.length());
         double probeSpread = Math.max(
                 Math.abs(trace.length() - trace.minHitLength()),
                 Math.abs(trace.maxHitLength() - trace.length()));

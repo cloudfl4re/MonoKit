@@ -106,7 +106,9 @@ public final class FixtureItems {
         meta.setDisplayName(messages.text("item_stage_binder", stage.name()));
         meta.setLore(List.of(
                 messages.text("item_stage_binder_lore_stage", stage.name()),
-                messages.text("item_stage_binder_lore_use")));
+                messages.text("item_stage_binder_lore_use"),
+                messages.text("item_stage_binder_lore_area"),
+                messages.text("item_stage_binder_lore_cancel")));
         var pdc = meta.getPersistentDataContainer();
         pdc.set(stageBinderIdKey, PersistentDataType.STRING, stage.id().toString());
         pdc.set(stageBinderNameKey, PersistentDataType.STRING, stage.name());

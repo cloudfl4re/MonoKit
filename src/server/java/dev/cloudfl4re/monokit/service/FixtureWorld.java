@@ -1,8 +1,10 @@
 package dev.cloudfl4re.monokit.service;
 
+import dev.cloudfl4re.monokit.model.FixtureArea;
 import dev.cloudfl4re.monokit.model.FixtureFootprint;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,6 +20,7 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 
 public final class FixtureWorld implements AutoCloseable {
+    private static final int MAX_BIND_CHUNKS = 1024;
     private final FixtureManager fixtures;
     private final FixtureItems items;
     private final FixtureEntities entities;
@@ -119,6 +122,45 @@ public final class FixtureWorld implements AutoCloseable {
         record.loaded = true;
         changed.run();
         return record;
+    }
+
+    public FixtureManager.AreaBindOutcome bindArea(World world, FixtureArea area, String stageId, int limit) {
+        if (!world.getKey().toString().equals(area.dimension())) throw new IllegalArgumentException("binder_area_mismatch");
+        int minX = area.minX() >> 4, maxX = area.maxX() >> 4;
+        int minZ = area.minZ() >> 4, maxZ = area.maxZ() >> 4;
+        if ((long) (maxX - minX + 1) * (maxZ - minZ + 1) > MAX_BIND_CHUNKS) {
+            throw new IllegalArgumentException("binder_area_large");
+        }
+        var additions = new ArrayList<FixtureRecord>();
+        for (int cx = minX; cx <= maxX; cx++) {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                if (!world.isChunkLoaded(cx, cz)) continue;
+                var candidates = world.getChunkAt(cx, cz).getTileEntities(block -> {
+                    if (block.getX() < area.minX() || block.getX() > area.maxX()
+                            || block.getZ() < area.minZ() || block.getZ() > area.maxZ()) return false;
+                    var kind = items.blockKind(block.getType());
+                    if (kind == null || !kind.isControllable()) return false;
+                    int extent = Math.max(kind.speakerHeight(), kind.micStandHeight()) - 1;
+                    return block.getY() + extent >= area.minY() && block.getY() - extent <= area.maxY() && at(block) == null;
+                }, false);
+                for (var candidate : candidates) {
+                    var block = candidate.getBlock();
+                    var kind = items.blockKind(block.getType());
+                    var props = parseBlockProperties(block);
+                    if (!"0".equals(props.getOrDefault("part", "0"))) continue;
+                    var record = FixtureManager.createPlacement(kind, area.dimension(), block.getX(), block.getY(), block.getZ(),
+                            normalizeFacing(kind, props.get("facing")), "true".equals(props.get("vertical")),
+                            props.get("mount"), props.get("slot"));
+                    if (!area.intersects(record)) continue;
+                    if (fixtures.placements().size() + additions.size() >= limit) throw new IllegalArgumentException("fixture_limit");
+                    record.loaded = true;
+                    additions.add(record);
+                }
+            }
+        }
+        var result = fixtures.bindArea(area, stageId, additions, limit);
+        if (result.changed() > 0) changed.run();
+        return result;
     }
 
     public FixtureRecord adoptBlock(Block block, int limit) {

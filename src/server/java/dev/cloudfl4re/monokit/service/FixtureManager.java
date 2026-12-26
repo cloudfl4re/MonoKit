@@ -1,6 +1,8 @@
 package dev.cloudfl4re.monokit.service;
 
 import dev.cloudfl4re.monokit.model.ControllerState;
+import dev.cloudfl4re.monokit.model.FixtureArea;
+import dev.cloudfl4re.monokit.model.FixtureFootprint;
 import dev.cloudfl4re.monokit.model.FixtureKind;
 import dev.cloudfl4re.monokit.model.FixtureRecord;
 import dev.cloudfl4re.monokit.model.LightingState;
@@ -28,6 +30,8 @@ public final class FixtureManager {
     private static final double FOLLOW_PIVOT_Y = 0.5278;
     private final ShowDocument document;
     private final LinkedHashMap<UUID, FixtureRecord> fixtures = new LinkedHashMap<>();
+    private final Map<Position, FixtureRecord> positions = new HashMap<>();
+    private List<FixtureRecord> lights, followLights, speakers, micStands, controllable;
     private final HashMap<UUID, FlowPos> flowOrder = new HashMap<>();
     private final HashMap<UUID, Set<String>> holdStrobeHolders = new HashMap<>();
     private long revision;
@@ -84,6 +88,7 @@ public final class FixtureManager {
             fixtures.put(record.id, record);
             revision = Math.max(revision, record.state.revision());
         }
+        fixtures.values().forEach(this::indexPosition);
         for (var group : document.groups) {
             for (var memberId : group.fixtures()) {
                 var record = fixtures.get(memberId);
@@ -104,14 +109,14 @@ public final class FixtureManager {
         reassignSequences(false);
         pruneControllers();
         recomputeFlow(false);
-        sync();
+        syncPlacements();
     }
 
     public List<FixtureRecord> placements() { return document.fixtures; }
-    public Collection<FixtureRecord> all() { return fixtures.values().stream().filter(this::emitsLight).toList(); }
-    public Collection<FixtureRecord> allSpeakers() { return fixtures.values().stream().filter(this::isSpeaker).toList(); }
-    public Collection<FixtureRecord> allMicStands() { return fixtures.values().stream().filter(this::isMicStand).toList(); }
-    public Collection<FixtureRecord> controllable() { return fixtures.values().stream().filter(this::isControllable).toList(); }
+    public Collection<FixtureRecord> all() { return lights; }
+    public Collection<FixtureRecord> allSpeakers() { return speakers; }
+    public Collection<FixtureRecord> allMicStands() { return micStands; }
+    public Collection<FixtureRecord> controllable() { return controllable; }
     public boolean emitsLight(FixtureRecord record) { return record.type().emitsLight(); }
     public boolean isSpeaker(FixtureRecord record) { return record.type().isSpeaker(); }
     public boolean isMicStand(FixtureRecord record) { return record.type().isMicStand(); }
@@ -192,6 +197,49 @@ public final class FixtureManager {
     public BindOutcome bindStage(UUID fixtureId, String stageId) {
         var record = requireControllable(fixtureId);
         if (stageId == null || stageId.isEmpty()) throw new IllegalArgumentException("invalid");
+        var outcome = assignStage(record, stageId);
+        if (outcome.status() != BindStatus.ALREADY_BOUND && emitsLight(record)) refreshStageLighting();
+        return outcome;
+    }
+
+    public AreaBindOutcome bindArea(FixtureArea area, String stageId, List<FixtureRecord> additions, int limit) {
+        if (stageId == null || stageId.isEmpty()) throw new IllegalArgumentException("invalid");
+        if (!additions.isEmpty()) {
+            if (additions.size() > limit - fixtures.size()) throw new IllegalArgumentException("fixture_limit");
+            var newIds = new HashSet<UUID>();
+            var occupied = new HashSet<Position>();
+            for (var record : additions) {
+                if (!isControllable(record) || !area.intersects(record) || !record.stageId.isEmpty()
+                        || fixtures.containsKey(record.id) || !newIds.add(record.id)) {
+                    throw new IllegalArgumentException("invalid");
+                }
+                for (var cell : FixtureFootprint.cells(record.kind, record.facing, record.mount)) {
+                    var pos = new Position(record.dimension, record.x + cell.x(), record.y + cell.y(), record.z + cell.z());
+                    if (positions.containsKey(pos) || !occupied.add(pos)) throw new IllegalArgumentException("occupied");
+                }
+            }
+            for (var record : additions) registerPlacement(record);
+            syncPlacements();
+        }
+        int bound = 0, transferred = 0, alreadyBound = 0;
+        boolean lightsChanged = false;
+        for (var record : controllable) {
+            if (!area.intersects(record)) continue;
+            switch (assignStage(record, stageId).status()) {
+                case BOUND -> bound++;
+                case TRANSFERRED -> transferred++;
+                case ALREADY_BOUND -> {
+                    alreadyBound++;
+                    continue;
+                }
+            }
+            if (emitsLight(record)) lightsChanged = true;
+        }
+        if (lightsChanged) refreshStageLighting();
+        return new AreaBindOutcome(bound, transferred, alreadyBound);
+    }
+
+    private BindOutcome assignStage(FixtureRecord record, String stageId) {
         String prev = record.stageId == null ? "" : record.stageId;
         if (stageId.equals(prev)) {
             return new BindOutcome(BindStatus.ALREADY_BOUND, prev);
@@ -199,17 +247,19 @@ public final class FixtureManager {
         record.stageId = stageId;
         record.clearShow();
         if (emitsLight(record)) {
-            pruneControllers();
-            reassignSequences(true);
-            recomputeFlow(true);
             record.setState(record.state.revised(++revision));
         } else if (isSpeaker(record)) {
             record.setSpeaker(record.speakerState().revised(++revision));
         } else if (isMicStand(record)) {
             record.setMic(record.micState().revised(++revision));
         }
-        sync();
         return new BindOutcome(prev.isEmpty() ? BindStatus.BOUND : BindStatus.TRANSFERRED, prev);
+    }
+
+    private void refreshStageLighting() {
+        pruneControllers();
+        reassignSequences(true);
+        recomputeFlow(true);
     }
 
     public String unbindFixture(UUID fixtureId) {
@@ -224,9 +274,7 @@ public final class FixtureManager {
             record.instantSwitch = true;
             record.streamSmooth = false;
             record.setState(record.state.withEnabled(false, ++revision));
-            pruneControllers();
-            reassignSequences(true);
-            recomputeFlow(true);
+            refreshStageLighting();
         } else if (isSpeaker(record)) {
             record.setSpeaker(record.speakerState().revised(++revision));
         } else if (isMicStand(record)) {
@@ -234,7 +282,6 @@ public final class FixtureManager {
             record.activeUserName = "";
             record.setMic(record.micState().revised(++revision));
         }
-        sync();
         return prev;
     }
 
@@ -262,10 +309,7 @@ public final class FixtureManager {
             }
         }
         removeStageControllers(stageId);
-        pruneControllers();
-        reassignSequences(true);
-        recomputeFlow(true);
-        sync();
+        refreshStageLighting();
         return count;
     }
 
@@ -342,6 +386,7 @@ public final class FixtureManager {
     }
 
     public void updateFollowTargets() {
+        if (followLights.isEmpty()) return;
         if (Bukkit.getServer() == null) {
             updateFollowTargets(List.of());
             return;
@@ -359,14 +404,14 @@ public final class FixtureManager {
     }
 
     public void updateFollowTargets(Collection<PlayerTarget> onlinePlayers) {
+        if (followLights.isEmpty()) return;
         var byName = new HashMap<String, PlayerTarget>(Math.max(4, onlinePlayers.size() * 2));
         for (var player : onlinePlayers) {
             if (player != null && player.name() != null && !player.name().isEmpty()) {
                 byName.put(player.name().toLowerCase(Locale.ROOT), player);
             }
         }
-        for (var record : fixtures.values()) {
-            if (record.type() != FixtureKind.FOLLOW) continue;
+        for (var record : followLights) {
             String target = record.currentState().followTarget();
             if (target == null || target.isEmpty()) {
                 if (record.followActive || record.followSuppressed) {
@@ -542,24 +587,41 @@ public final class FixtureManager {
                              boolean vertical, String mount, String slot, int limit) {
         if (fixtures.size() >= limit) throw new IllegalArgumentException("fixture_limit");
         if (at(world, x, y, z) != null) throw new IllegalArgumentException("occupied");
+        var record = createPlacement(kind, world, x, y, z, facing, vertical, mount, slot);
+        registerPlacement(record);
+        reassignSequences(true);
+        recomputeFlow(true);
+        syncPlacements();
+        return record;
+    }
+
+    static FixtureRecord createPlacement(FixtureKind kind, String world, int x, int y, int z, String facing,
+                                         boolean vertical, String mount, String slot) {
         var record = new FixtureRecord(UUID.randomUUID(), world, x, y, z, kind, facing);
         record.vertical = vertical && kind.supportsVertical();
         record.mount = (kind.supportsMount() || kind.isHangingSpeaker()) ? FixtureWorld.normalizeMount(mount) : "floor";
         record.slot = kind == FixtureKind.LINE && ("top".equals(slot) || "middle".equals(slot)) ? slot : "bottom";
-        long now = System.currentTimeMillis();
-        record.setState(record.state.withEffect(record.state.effect().restart(now), ++revision));
-        if (kind.isSpeaker()) {
-            record.setSpeaker(record.speakerState().revised(++revision));
-        }
-        fixtures.put(record.id, record);
-        reassignSequences(true);
-        recomputeFlow(true);
-        sync();
         return record;
     }
 
+    private void registerPlacement(FixtureRecord record) {
+        long now = System.currentTimeMillis();
+        record.setState(record.state.withEffect(record.state.effect().restart(now), ++revision));
+        if (isSpeaker(record)) {
+            record.setSpeaker(record.speakerState().revised(++revision));
+        }
+        fixtures.put(record.id, record);
+        indexPosition(record);
+    }
+
+    private void indexPosition(FixtureRecord record) {
+        for (var cell : FixtureFootprint.cells(record.kind, record.facing, record.mount)) {
+            positions.putIfAbsent(new Position(record.dimension, record.x + cell.x(), record.y + cell.y(), record.z + cell.z()), record);
+        }
+    }
+
     public FixtureRecord at(String world, int x, int y, int z) {
-        return fixtures.values().stream().filter(f -> f.dimension.equals(world) && dev.cloudfl4re.monokit.model.FixtureFootprint.contains(f, x, y, z)).findFirst().orElse(null);
+        return positions.get(new Position(world, x, y, z));
     }
 
     public FixtureRecord placement(UUID id) { return fixtures.get(id); }
@@ -702,14 +764,14 @@ public final class FixtureManager {
 
     public void remove(UUID id) {
         if (fixtures.remove(id) != null) {
+            positions.clear();
+            fixtures.values().forEach(this::indexPosition);
             holdStrobeHolders.remove(id);
             document.groups.replaceAll(group -> new dev.cloudfl4re.monokit.model.FixtureGroup(
                     group.id(), group.name(), group.fixtures().stream().filter(value -> !value.equals(id)).toList()));
-            pruneControllers();
-            reassignSequences(true);
-            recomputeFlow(true);
+            refreshStageLighting();
             revision++;
-            sync();
+            syncPlacements();
         }
     }
 
@@ -885,9 +947,34 @@ public final class FixtureManager {
     }
 
     public long revision() { return revision; }
-    private void sync() { document.fixtures = List.copyOf(fixtures.values()); }
+    private void syncPlacements() {
+        document.fixtures = List.copyOf(fixtures.values());
+        var lightList = new ArrayList<FixtureRecord>();
+        var followList = new ArrayList<FixtureRecord>();
+        var speakerList = new ArrayList<FixtureRecord>();
+        var standList = new ArrayList<FixtureRecord>();
+        var devices = new ArrayList<FixtureRecord>();
+        for (var record : document.fixtures) {
+            var kind = record.type();
+            if (!kind.isControllable()) continue;
+            devices.add(record);
+            if (kind.emitsLight()) lightList.add(record);
+            if (kind == FixtureKind.FOLLOW) followList.add(record);
+            if (kind.isSpeaker()) speakerList.add(record);
+            if (kind.isMicStand()) standList.add(record);
+        }
+        lights = List.copyOf(lightList);
+        followLights = List.copyOf(followList);
+        speakers = List.copyOf(speakerList);
+        micStands = List.copyOf(standList);
+        controllable = List.copyOf(devices);
+    }
+    private record Position(String dimension, int x, int y, int z) {}
     public enum BindStatus { BOUND, TRANSFERRED, ALREADY_BOUND }
     public record BindOutcome(BindStatus status, String previousStageId) {}
+    public record AreaBindOutcome(int bound, int transferred, int alreadyBound) {
+        public int changed() { return bound + transferred; }
+    }
     private record FlowPos(int slot, int count) {}
     public record PlayerTarget(String name, String dimension, double x, double y, double z, double height) {}
 }

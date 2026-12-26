@@ -17,7 +17,6 @@ public final class SurfaceLightRenderer {
     private static final SurfaceLightMeshes.BuildBudget BUILD_BUDGET = new SurfaceLightMeshes.BuildBudget();
     private static final SurfaceLightMeshes.Patch[] CACHED_OUT = new SurfaceLightMeshes.Patch[1];
     private static int[] visIdx = new int[64];
-    private static double[] visTanHalf = new double[64];
     private static BeamFootprint.Envelope[] visEnv = new BeamFootprint.Envelope[64];
     private static SurfaceLightMeshes.Patch[] visPatch = new SurfaceLightMeshes.Patch[64];
     private static byte[] visNeed = new byte[64];
@@ -29,7 +28,6 @@ public final class SurfaceLightRenderer {
         if (visIdx.length >= size) return;
         int next = Math.max(size, visIdx.length * 2);
         visIdx = new int[next];
-        visTanHalf = new double[next];
         visEnv = new BeamFootprint.Envelope[next];
         visPatch = new SurfaceLightMeshes.Patch[next];
         visNeed = new byte[next];
@@ -52,14 +50,12 @@ public final class SurfaceLightRenderer {
             var trace = traces.get(i);
             var footprint = trace.footprint();
             if (footprint == null) continue;
-            var state = trace.state();
             var center = footprint.center();
-            double tanHalf = Math.tan(Math.toRadians(Math.clamp(state.angle(), 0.1, 89.0) * 0.5));
+            double tanHalf = trace.tanHalf();
             var envelope = BeamFootprint.computeEnvelope(trace, tanHalf);
             if (!frustum.isVisible(new AABB(center, center).inflate(envelope.outer() + 1.0))) continue;
             byte need = SurfaceLightMeshes.classify(trace, tanHalf, maxCapRadius, envelope.outer(), CACHED_OUT);
             visIdx[visCount] = i;
-            visTanHalf[visCount] = tanHalf;
             visEnv[visCount] = envelope;
             visPatch[visCount] = CACHED_OUT[0];
             visNeed[visCount] = need;
@@ -79,7 +75,7 @@ public final class SurfaceLightRenderer {
                     if (visNeed[slot] != prio) continue;
                     int before = BUILD_BUDGET.totalConsumed();
                     var trace = traces.get(visIdx[slot]);
-                    var updated = SurfaceLightMeshes.get(trace, visTanHalf[slot], maxCapRadius, visEnv[slot], BUILD_BUDGET);
+                    var updated = SurfaceLightMeshes.get(trace, trace.tanHalf(), maxCapRadius, visEnv[slot], BUILD_BUDGET);
                     visPatch[slot] = updated;
                     if (BUILD_BUDGET.totalConsumed() != before) {
                         lastProcessed = slot;
@@ -152,7 +148,7 @@ public final class SurfaceLightRenderer {
                 uploadVec(upU, footprint.up());
                 uploadVec(dirU, footprint.direction());
                 if (coneU != null) {
-                    coneU.set((float) trace.aperture(), (float) visTanHalf[s],
+                    coneU.set((float) trace.aperture(), (float) trace.tanHalf(),
                             (float) maxCapRadius, (float) envelope.inner());
                     coneU.upload();
                 }

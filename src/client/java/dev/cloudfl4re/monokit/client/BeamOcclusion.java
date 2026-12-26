@@ -646,21 +646,20 @@ public final class BeamOcclusion {
         var frustum = event.getFrustum();
         int staticSpotRechecks = 0;
         int staticLaserRechecks = 0;
-        for (var fixture : ClientFixtures.all()) {
-            if (!fixture.kind().emitsBeam()) continue;
+        for (var fixture : ClientFixtures.beams()) {
             var state = FixtureAnimation.evaluate(fixture.id());
             if (state == null || state.brightness() <= .001) continue;
             var direction = FixtureGeometry.direction(fixture, state);
-            double aperture = PixelModels.apertureRadius(fixture.kind());
             int count = FixtureGeometry.emitterCount(fixture);
             double maxLength = state.length();
+            var extent = direction.scale(maxLength);
 
             if (fixture.kind() == FixtureKind.LASER) {
+                double fanHalfRad = Math.toRadians(state.fanAngle() * 0.5);
+                double fanExtent = maxLength * Math.sin(Math.min(Math.PI * 0.5, fanHalfRad)) + 1.0;
                 for (int emitter = 0; emitter < count; emitter++) {
                     var origin = FixtureGeometry.origin(fixture, state, emitter);
-                    double fanHalfRad = Math.toRadians(state.fanAngle() * 0.5);
-                    double fanExtent = maxLength * Math.sin(Math.min(Math.PI * 0.5, fanHalfRad)) + 1.0;
-                    var farCenter = origin.add(direction.scale(maxLength));
+                    var farCenter = origin.add(extent);
                     if (!frustum.isVisible(new AABB(origin, farCenter).inflate(fanExtent))) continue;
 
                     var key = new SurfaceLightMeshes.Key(fixture.id(), emitter);
@@ -726,14 +725,17 @@ public final class BeamOcclusion {
                 continue;
             }
 
+            double aperture = PixelModels.apertureRadius(fixture.kind());
             double angle = state.angle();
+            double slope = FixtureGeometry.beamSlope(angle);
+            double tanHalf = angle >= 0.1 && angle <= 89.0 ? slope : FixtureGeometry.beamSlope(Math.clamp(angle, 0.1, 89.0));
+            double maxRadius = aperture + maxLength * slope;
+            double cullInflate = Math.max(
+                    Math.min(maxRadius, BeamFootprint.MAX_CAP_RADIUS) * BeamFootprint.HALO + 1.0,
+                    maxRadius + 0.75);
             for (int emitter = 0; emitter < count; emitter++) {
                 var origin = FixtureGeometry.origin(fixture, state, emitter);
-                var end = origin.add(direction.scale(maxLength));
-                double maxRadius = FixtureGeometry.beamRadiusAt(aperture, angle, maxLength);
-                double cullInflate = Math.max(
-                        Math.min(maxRadius, BeamFootprint.MAX_CAP_RADIUS) * BeamFootprint.HALO + 1.0,
-                        maxRadius + 0.75);
+                var end = origin.add(extent);
                 if (!frustum.isVisible(new AABB(origin, end).inflate(cullInflate))) continue;
 
                 var key = new SurfaceLightMeshes.Key(fixture.id(), emitter);
@@ -772,7 +774,7 @@ public final class BeamOcclusion {
                     allRaysHit = false;
                     long probeNanos = nowNs;
                     Vec3 probeDir = direction;
-                    double radius = FixtureGeometry.beamRadiusAt(aperture, angle, length);
+                    double radius = aperture + length * slope;
                     if (hit.getType() == HitResult.Type.BLOCK) {
                         boolean reuseProbes = cached != null
                                 && cached.hit.getType() == HitResult.Type.BLOCK
@@ -837,7 +839,7 @@ public final class BeamOcclusion {
                             length, minHitLength, maxHitLength, planar, allRaysHit, footprint);
                 }
                 activeTraces.add(new Trace(fixture.id(), fixture.pos(), emitter, count, state, origin, direction,
-                        aperture, length, minHitLength, maxHitLength, planar, allRaysHit, footprint, hit));
+                        aperture, slope, tanHalf, length, minHitLength, maxHitLength, planar, allRaysHit, footprint, hit));
                 if (footprint != null) surfaceKeys.add(key);
             }
         }
@@ -900,9 +902,11 @@ public final class BeamOcclusion {
     }
 
     record Trace(UUID fixtureId, BlockPos fixturePos, int emitter, int emitterCount,
-                 EffectEvaluator.Output state, Vec3 origin, Vec3 direction, double aperture,
+                 EffectEvaluator.Output state, Vec3 origin, Vec3 direction, double aperture, double slope, double tanHalf,
                  double length, double minHitLength, double maxHitLength, boolean planar, boolean allRaysHit,
-                 BeamFootprint footprint, BlockHitResult hit) {}
+                 BeamFootprint footprint, BlockHitResult hit) {
+        double radiusAt(double distance) { return aperture + distance * slope; }
+    }
 
     record LaserTrace(UUID fixtureId, BlockPos fixturePos, int emitter,
                       EffectEvaluator.Output state, Vec3 origin, Vec3 direction, Vec3 fanRight,
