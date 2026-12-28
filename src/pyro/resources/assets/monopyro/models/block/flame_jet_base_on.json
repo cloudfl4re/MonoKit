@@ -1,0 +1,6 @@
+{
+  "parent": "monopyro:block/flame_jet_base",
+  "textures": {
+    "atlas": "monopyro:block/flame_jet_on"
+  }
+}

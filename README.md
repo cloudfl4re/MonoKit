@@ -7,7 +7,7 @@
 ![Java](https://img.shields.io/badge/Java-21-b45309?style=flat-square)
 [![License](https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square)](LICENSE)
 
-Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间扩声音响与麦克风、服务端预编译演出及 3D 场馆导出。支持原版和 Iris 光影，并可与桌面控制台 **MonoKit-Console**（`monokit-console`）及舞台烟火模组 **MonoPyro** 桥接联动。
+Minecraft 1.21.1 舞台灯光、扩声与烟火控制系统，涵盖舞台灯光、空间扩声音响、麦克风、六类烟火设备、服务端预编译演出及 3D 场馆导出。核心模组、烟火设备和两个控台已合并为一套产物。
 
 作者：`cloudfl4re`、`FunnierStation`
 
@@ -17,9 +17,9 @@ Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间
 
 | 模块 | 文件名 | 安装位置 | 作用 |
 | --- | --- | --- | --- |
-| 服务端插件（`server`） | `MonoKit-Plugin-1.2.0+mc1.21.1.jar` | 服务端 `plugins/` | 管理灯具、音响、麦克风、舞台、命令权限、数据持久化、WebSocket 控台服务（支持 `permessage-deflate` 压缩）、UDP / `monokit:bridge` 同步、服务端演出库播放以及 MonoPyro 桥接联动 |
-| 核心模组（`client` + `items` + `common`） | `MonoKit-1.2.0+mc1.21.1.jar` | 服务端和所有客户端 `mods/` | 注册灯具、桁架、音响、麦克风与工具物品及合成配方；负责客户端灯光渲染（原版 + Iris）、空间音频引擎（OpenAL HRTF / 房间混响 / VideoPlayer / Simple Voice Chat / Sound Physics Remastered 可选适配）以及 UDP 优先 + `monokit:bridge` 自动回退状态接收 |
-| 控台模组（`console`） | `MonoKit-Console-1.2.0+mc1.21.1.jar` | 仅操作员客户端 `mods/` | 提供屏幕控台与多人共享 3D 世界悬浮控台（聚光灯 / 激光 / Q7 / Line / 跟随灯 / 音响 / 麦克风 / 演出页）及 `/mkc` 3D 场馆导出；已通过 Jar-in-Jar 内置 `ArcLib`、`ArcLib 3D`、`ArcWorld`、`Shader Transformer` 与 `Rhino`，支持单文件部署 |
+| 服务端插件（`server`） | `MonoKit-Plugin-1.2.0+mc1.21.1.jar` | 服务端 `plugins/` | 唯一服务端插件，管理灯具、音响、麦克风、舞台、命令权限、数据持久化、WebSocket 控台服务、UDP / `monokit:bridge` 同步、服务端演出库播放，并通过内置桥接联动合并后的烟火模组 |
+| 核心模组（`client`） | `MonoKit-1.2.0+mc1.21.1.jar` | 服务端和所有客户端 `mods/` | 同一文件注册 MonoKit 灯具、桁架、音响、麦克风、工具物品和 MonoPyro 六类烟火设备，负责灯光与烟火客户端渲染、空间音频、烟火同步以及 UDP 优先 + `monokit:bridge` 自动回退 |
+| 控台模组（`console`） | `MonoKit-Console-1.2.0+mc1.21.1.jar` | 仅操作员客户端 `mods/` | 同一文件提供灯光、音响、麦克风、烟火控台、多人共享 3D 世界悬浮控台和 `/mkc` 3D 场馆导出，内置 `ArcLib`、`ArcLib 3D`、`ArcWorld`、`Shader Transformer` 与 `Rhino` |
 
 ---
 
@@ -32,6 +32,10 @@ Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间
 - **Q7 方灯 / Line 条灯**：支持立放、贴墙、吸顶以及横竖和上中下三槽位（`top` / `middle` / `bottom`）切换，带面板发光、洗墙和光晕效果。
 - **Truss 桁架**：提供 1–4 格直线桁架与三角转角桁架，可任意方向拼接、整体拆除，不遮挡灯光射线。
 - 手持 `灯光扳手`（`monokit:wrench`）右键可现场调整灯具朝向/吸附或音响声道/开关。
+
+### 烟火设备
+- **喷火机、三头喷火机、冷火花机、喷烟机、烟花机和彩带机**：保留 MonoPyro 的参数、分组、频道、指令和 GPU 烟火效果，资源 ID 继续使用 `monopyro:`。
+- **烟火舞台绑定器**（`monopyro:pyro_binder`）：右键单台绑定或转移，潜行右键解绑。左键设置选区起点，再右键对角方块批量绑定已加载烟火设备，潜行左键取消。
 
 ### 舞台扩声与麦克风
 - **音响（`speaker`、`short_speaker`、`long_speaker`、`stack_speaker`）**：搭配可选模组 `VideoPlayer` 自动或手动绑定观影区屏幕音频流；客户端通过自研 OpenAL 空间音频引擎处理左/右/二合一单声道（`left` / `right` / `mono`）、增益（`0–200%`）、最大听距（`8–192` 格）与房间混响。若客户端安装 `Sound Physics Remastered`，将自动启用物理声学处理。右键音响开关、潜行右键切换声道，也可通过灯光扳手或 `/monokit speaker` 调整。
@@ -46,10 +50,10 @@ Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间
 - **最多 64 个独立舞台**：用 `舞台绑定器`（`monokit:stage_binder`）右键单台设备加入舞台，也可以左键和右键选择两个对角批量绑定。潜行右键移出单台设备，灯具同时熄灭。各舞台的参数、延迟、流动顺序、轮播和最多 128 个场景预设互不干扰。
 - **屏幕与 3D 世界控台**：按 **G** 打开控台，最多同时放置 8 个 3D 世界悬浮控台，支持位置记忆、锁定防误拖和管理员间共享同步。面板页签覆盖聚光灯、激光、Q7 方灯、Line 条灯、跟随灯、音响、麦克风与演出控制。
 - **灯光效果**：支持常亮、呼吸、流动（正向、反向、中心扩散、中心汇聚）、频闪、按住频闪（关灯或轮播待机时也能立即爆闪，按操作员会话隔离）、HSV 色相渐变，以及左右扫、上下扫、转圈运动。
-- **客户端 3D 场馆导出（`/mkc`）**：操作员在游戏内框选建筑区域后，可导出场馆 JSON 与贴图图集，供桌面控制台 **MonoKit-Console** 进行 3D 预览、舞台映射与离线预演排期。
+- **客户端 3D 场馆导出（`/mkc`）**：操作员在游戏内框选建筑区域后，可导出场馆 JSON 与贴图图集，供桌面控制台和 `MonoKit-Console` 进行 3D 预览、舞台映射与离线预演排期。
 
-### MonoPyro 烟火桥接联动
-- 同服安装 `MonoPyro` 核心模组时，插件会自动发现 `MonoPyroBridge`，无需额外配置。
+### Mono 烟火桥接联动
+- 核心模组已内置 MonoPyro 设备和 `MonoPyroBridge`，插件会自动发现桥接，无需额外安装 MonoPyro 核心模组。
 - 两端双向同步舞台目录（创建、重命名、删除舞台实时联动），并支持通过桌面控制台远程调节烟火参数、单次点放、按住持续喷射、操控六列通道模式与节奏、重命名/分组以及发放烟火绑定器。
 - 为防误触，烟火设备的安装方式与喷射方向在远程控台侧保持锁定，仅允许在游戏内修改。
 - 服务端演出播放时可按时间轴同步驱动当前舞台的灯光与烟火设备。
@@ -70,10 +74,10 @@ Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间
   - `VideoPlayer`：音响屏幕音频流
   - `Simple Voice Chat`：麦克风语音扩声
   - `Sound Physics Remastered`：音响物理声学混响
-- **操作员客户端**：额外安装 `MonoKit-Console-1.2.0+mc1.21.1.jar` 即可。该 Jar 已通过 Jar-in-Jar 内置 `ArcLib`、`ArcLib 3D`、`ArcWorld`、`Shader Transformer` 和 `Rhino`，无需单独下载；若同端安装 `MonoPyro-Console` 可直接共用这组组件。
+- **操作员客户端**：额外安装 `MonoKit-Console-1.2.0+mc1.21.1.jar` 即可。该 Jar 已通过 Jar-in-Jar 内置 `ArcLib`、`ArcLib 3D`、`ArcWorld`、`Shader Transformer` 和 `Rhino`，无需单独下载。
 
 ### 步骤
-1. 停服，按「模块组成」表把对应的 Jar 放到服务端和客户端目录。
+1. 停服，将 `MonoKit-Plugin` 放入服务端 `plugins/`，将 `MonoKit` 放入服务端和所有玩家客户端 `mods/`，操作员客户端另放 `MonoKit-Console`。
 2. 启动服务端。插件会在 `plugins/MonoKit/` 下生成 `config.yml`、`messages.json` 和 `data/console-key.txt`。
 3. 升级插件版本时，先删除服务端 `plugins/.paper-remapped/` 再重启。
 
@@ -94,9 +98,11 @@ Minecraft 1.21.1 舞台灯光与扩声控制系统，涵盖舞台灯光、空间
 2. 右键点击同一世界的对角方块，立即将两个角之间的长方体内的设备接入目标舞台，包含边界。原属其他舞台的设备会转入。聊天栏会显示新增、转入和此前已绑定的数量。
 3. 提交前可以潜行左键点击方块或切换快捷栏取消。完成后恢复单点操作。没有选区时右键绑定单台设备，潜行右键解绑单台设备。无线麦克风仍按原来的双手方式绑定。
 
-框选支持聚光灯、跟随灯、激光、Q7、Line、四种音响和落地麦架。多格设备只要有一格在范围内就计入一次。桁架、手持物品和 MonoPyro 烟火设备不参与。
+框选支持聚光灯、跟随灯、激光、Q7、Line、四种音响和落地麦架。多格设备只要有一格在范围内就计入一次。桁架、手持物品和烟火设备不参与，烟火设备请使用烟火舞台绑定器。
 
 单次最多覆盖 1024 个区块。已登记的设备按存档位置匹配。对于复制到世界中尚未登记的设备，只有已加载区块中的设备才会被发现，框选不会加载区块。新增记录会检查 `fixtures.limit`，超限时整批取消。框选与 `/mkc` 场馆导出的选区相互独立。
+
+WorldEdit 的 `//set air` 以及其他直接清空方块的操作会在已加载区块的下一次检查中移除对应资产和显示实体，不会在区块重载后恢复。检查不加载新区块。
 
 ### 上传和播放演出
 

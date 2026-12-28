@@ -245,7 +245,7 @@ public final class FixtureWorld implements AutoCloseable {
         var reconcile = new LinkedHashSet<Chunk>();
         reconcile.add(chunk);
         boolean anyChanged = false;
-        for (var record : fixtures.placements()) {
+        for (var record : new ArrayList<>(fixtures.placements())) {
             if (!record.dimension.equals(dim)) continue;
             var cells = FixtureFootprint.cells(record.kind, record.facing, record.mount);
             if (cells.stream().noneMatch(c -> (record.x + c.x()) >> 4 == chunk.getX() && (record.z + c.z()) >> 4 == chunk.getZ())) {
@@ -271,7 +271,8 @@ public final class FixtureWorld implements AutoCloseable {
                 record.loaded = true;
                 reconcile.addAll(chunks);
                 anyChanged = true;
-            } else if (legacyVerticalTruss || originBlock.getType() == Material.BARRIER) {
+            } else if (originBlock.getType() == Material.BARRIER
+                    || (legacyVerticalTruss && !originBlock.getType().isAir())) {
                 applyBlockState(world, record);
                 record.loaded = true;
                 reconcile.addAll(chunks);
@@ -281,14 +282,41 @@ public final class FixtureWorld implements AutoCloseable {
                 reconcile.addAll(chunks);
             } else {
                 if (originBlock.getType().isAir()) {
-                    applyBlockState(world, record);
-                    record.loaded = true;
-                    reconcile.addAll(chunks);
+                    remove(record, originBlock.getLocation(), false);
+                    anyChanged = true;
                 }
             }
         }
         if (anyChanged) changed.run();
         reconcile.forEach(entities::reconcile);
+    }
+
+    public void reconcileLoaded() {
+        for (var record : new ArrayList<>(fixtures.placements())) {
+            if (!record.loaded) continue;
+            World world = null;
+            for (var candidate : Bukkit.getWorlds()) {
+                if (candidate.getKey().toString().equals(record.dimension)) {
+                    world = candidate;
+                    break;
+                }
+            }
+            if (world == null) continue;
+            var loadedWorld = world;
+            var cells = FixtureFootprint.cells(record.kind, record.facing, record.mount);
+            if (cells.stream().anyMatch(cell -> !loadedWorld.isChunkLoaded(
+                    (record.x + cell.x()) >> 4, (record.z + cell.z()) >> 4))) continue;
+            Material expected = items.material(record.type());
+            boolean valid = true;
+            for (var cell : cells) {
+                var block = loadedWorld.getBlockAt(record.x + cell.x(), record.y + cell.y(), record.z + cell.z());
+                if (block.getType() != expected && block.getType() != Material.BARRIER) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid) remove(record, new Location(loadedWorld, record.x, record.y, record.z), false);
+        }
     }
 
     public void unload(Chunk chunk) {

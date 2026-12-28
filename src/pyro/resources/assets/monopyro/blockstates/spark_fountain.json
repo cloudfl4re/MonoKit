@@ -1,0 +1,124 @@
+{
+  "variants": {
+    "facing=north,mount=floor,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 0,
+      "y": 0
+    },
+    "facing=north,mount=floor,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 0,
+      "y": 0
+    },
+    "facing=east,mount=floor,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 0,
+      "y": 90
+    },
+    "facing=east,mount=floor,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 0,
+      "y": 90
+    },
+    "facing=south,mount=floor,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 0,
+      "y": 180
+    },
+    "facing=south,mount=floor,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 0,
+      "y": 180
+    },
+    "facing=west,mount=floor,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 0,
+      "y": 270
+    },
+    "facing=west,mount=floor,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 0,
+      "y": 270
+    },
+    "facing=north,mount=wall,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 90,
+      "y": 0
+    },
+    "facing=north,mount=wall,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 90,
+      "y": 0
+    },
+    "facing=east,mount=wall,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 90,
+      "y": 90
+    },
+    "facing=east,mount=wall,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 90,
+      "y": 90
+    },
+    "facing=south,mount=wall,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 90,
+      "y": 180
+    },
+    "facing=south,mount=wall,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west,mount=wall,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 90,
+      "y": 270
+    },
+    "facing=west,mount=wall,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 90,
+      "y": 270
+    },
+    "facing=north,mount=ceiling,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 180,
+      "y": 180
+    },
+    "facing=north,mount=ceiling,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 180,
+      "y": 180
+    },
+    "facing=east,mount=ceiling,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 180,
+      "y": 270
+    },
+    "facing=east,mount=ceiling,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 180,
+      "y": 270
+    },
+    "facing=south,mount=ceiling,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 180,
+      "y": 0
+    },
+    "facing=south,mount=ceiling,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 180,
+      "y": 0
+    },
+    "facing=west,mount=ceiling,powered=false": {
+      "model": "monopyro:block/spark_fountain",
+      "x": 180,
+      "y": 90
+    },
+    "facing=west,mount=ceiling,powered=true": {
+      "model": "monopyro:block/spark_fountain_on",
+      "x": 180,
+      "y": 90
+    }
+  }
+}

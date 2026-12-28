@@ -7,7 +7,7 @@ modId="monokit"
 version="${mod_version}"
 displayName="MonoKit"
 authors="cloudfl4re, FunnierStation"
-description='''MonoKit 舞台设备物品与客户端灯光显示。服务端与玩家客户端安装同一份模组，配合 Youer 插件使用；控台由独立客户端模组 MonoKit Console 提供。'''
+description='''MonoKit 灯光、扩声与 MonoPyro 舞台烟火设备。服务端与玩家客户端安装同一份模组，配合唯一的 MonoKit 插件使用。'''
 
 [[mixins]]
 config="monokit.iris.mixins.json"
@@ -18,7 +18,6 @@ type="required"
 versionRange="${neo_version_range}"
 ordering="NONE"
 side="BOTH"
-
 [[dependencies.monokit]]
 modId="minecraft"
 type="required"

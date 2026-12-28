@@ -144,6 +144,7 @@ public final class ServerRuntime implements AutoCloseable {
         syncPyroStages();
         shows.tick();
         fixtures.updateFollowTargets();
+        if (ticks % 5 == 0) world.reconcileLoaded();
         microphones.tick();
         subscriptions.update(settings.viewRange());
         long fixtureRev = fixtures.revision();

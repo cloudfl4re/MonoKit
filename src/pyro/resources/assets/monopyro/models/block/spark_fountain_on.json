@@ -1,0 +1,6 @@
+{
+  "parent": "monopyro:block/spark_fountain",
+  "textures": {
+    "atlas": "monopyro:block/spark_fountain_on"
+  }
+}

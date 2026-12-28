@@ -1,0 +1,6 @@
+{
+  "parent": "monopyro:block/confetti_cannon",
+  "textures": {
+    "atlas": "monopyro:block/confetti_cannon_on"
+  }
+}

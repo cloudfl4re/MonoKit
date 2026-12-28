@@ -1,8 +1,8 @@
 apply plugin: 'net.neoforged.moddev'
 base.archivesName = 'MonoKit-Console'
 sourceSets.main {
-    java.srcDirs = [rootProject.file('src/console/java')]
-    resources.srcDirs = [rootProject.file('src/console/resources')]
+    java.srcDirs = [rootProject.file('src/console/java'), rootProject.file('src/pyro-console/java')]
+    resources.srcDirs = [rootProject.file('src/console/resources'), rootProject.file('src/pyro-console/resources')]
 }
 dependencies {
     compileOnly project(':client')

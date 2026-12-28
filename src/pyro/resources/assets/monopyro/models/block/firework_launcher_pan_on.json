@@ -1,0 +1,6 @@
+{
+  "parent": "monopyro:block/firework_launcher_pan",
+  "textures": {
+    "atlas": "monopyro:block/firework_launcher_on"
+  }
+}

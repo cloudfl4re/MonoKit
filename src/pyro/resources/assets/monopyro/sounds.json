@@ -1,0 +1,73 @@
+{
+  "flame_start": {
+    "subtitle": "subtitles.monopyro.flame_start",
+    "sounds": [
+      {"name": "monopyro:flame_start", "attenuation_distance": 72, "preload": true},
+      {"name": "monopyro:flame_start_2", "attenuation_distance": 72, "preload": true}
+    ]
+  },
+  "flame_loop": {
+    "subtitle": "subtitles.monopyro.flame_loop",
+    "sounds": [{"name": "monopyro:flame_loop", "attenuation_distance": 64, "preload": true}]
+  },
+  "flame_end": {
+    "subtitle": "subtitles.monopyro.flame_end",
+    "sounds": [{"name": "monopyro:flame_end", "attenuation_distance": 48, "preload": true}]
+  },
+  "spark_start": {
+    "subtitle": "subtitles.monopyro.spark_start",
+    "sounds": [{"name": "monopyro:spark_start", "attenuation_distance": 56, "preload": true}]
+  },
+  "spark_loop": {
+    "subtitle": "subtitles.monopyro.spark_loop",
+    "sounds": [{"name": "monopyro:spark_loop", "attenuation_distance": 48, "preload": true}]
+  },
+  "spark_end": {
+    "subtitle": "subtitles.monopyro.spark_end",
+    "sounds": [{"name": "monopyro:spark_end", "attenuation_distance": 36, "preload": true}]
+  },
+  "smoke_start": {
+    "subtitle": "subtitles.monopyro.smoke_start",
+    "sounds": [{"name": "monopyro:smoke_start", "attenuation_distance": 52, "preload": true}]
+  },
+  "smoke_loop": {
+    "subtitle": "subtitles.monopyro.smoke_loop",
+    "sounds": [{"name": "monopyro:smoke_loop", "attenuation_distance": 48, "preload": true}]
+  },
+  "smoke_end": {
+    "subtitle": "subtitles.monopyro.smoke_end",
+    "sounds": [{"name": "monopyro:smoke_end", "attenuation_distance": 36, "preload": true}]
+  },
+  "confetti_start": {
+    "subtitle": "subtitles.monopyro.confetti_start",
+    "sounds": [
+      {"name": "monopyro:confetti_start", "attenuation_distance": 64, "preload": true},
+      {"name": "monopyro:confetti_start_2", "attenuation_distance": 64, "preload": true}
+    ]
+  },
+  "confetti_loop": {
+    "subtitle": "subtitles.monopyro.confetti_loop",
+    "sounds": [{"name": "monopyro:confetti_loop", "attenuation_distance": 48, "preload": true}]
+  },
+  "confetti_end": {
+    "subtitle": "subtitles.monopyro.confetti_end",
+    "sounds": [{"name": "monopyro:confetti_end", "attenuation_distance": 36, "preload": true}]
+  },
+  "firework_launch": {
+    "subtitle": "subtitles.monopyro.firework_launch",
+    "sounds": [
+      {"name": "monopyro:firework_launch", "attenuation_distance": 80, "preload": true},
+      {"name": "monopyro:firework_launch_2", "attenuation_distance": 80, "preload": true},
+      {"name": "monopyro:firework_launch_3", "attenuation_distance": 80, "preload": true}
+    ]
+  },
+  "firework_burst": {
+    "subtitle": "subtitles.monopyro.firework_burst",
+    "sounds": [
+      {"name": "monopyro:firework_burst", "attenuation_distance": 176, "preload": true},
+      {"name": "monopyro:firework_burst_2", "attenuation_distance": 176, "preload": true},
+      {"name": "monopyro:firework_burst_3", "attenuation_distance": 176, "preload": true},
+      {"name": "monopyro:firework_burst_4", "attenuation_distance": 176, "preload": true}
+    ]
+  }
+}
