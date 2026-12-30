@@ -27,6 +27,7 @@ public record SpeakerState(
         if (kind == null) return 64.0;
         return switch (kind) {
             case LONG_SPEAKER -> 96.0;
+            case SUB_SPEAKER -> 88.0;
             case STACK_SPEAKER -> 72.0;
             case SHORT_SPEAKER -> 64.0;
             case SPEAKER -> 28.0;
@@ -38,6 +39,7 @@ public record SpeakerState(
         if (kind == null) return 16.0;
         return switch (kind) {
             case LONG_SPEAKER -> 24.0;
+            case SUB_SPEAKER -> 22.0;
             case STACK_SPEAKER -> 18.0;
             case SHORT_SPEAKER -> 16.0;
             case SPEAKER -> 10.0;
@@ -49,6 +51,7 @@ public record SpeakerState(
         if (kind == null) return 120f;
         return switch (kind) {
             case LONG_SPEAKER -> 115f;
+            case SUB_SPEAKER -> 210f;
             case STACK_SPEAKER -> 125f;
             case SHORT_SPEAKER -> 120f;
             case SPEAKER -> 160f;
@@ -60,6 +63,7 @@ public record SpeakerState(
         if (kind == null) return 240f;
         return switch (kind) {
             case LONG_SPEAKER -> 235f;
+            case SUB_SPEAKER -> 360f;
             case STACK_SPEAKER -> 245f;
             case SHORT_SPEAKER -> 240f;
             case SPEAKER -> 285f;
@@ -71,7 +75,7 @@ public record SpeakerState(
         if (kind == null) return 0.52f;
         return switch (kind) {
             case STACK_SPEAKER -> 0.55f;
-            case SPEAKER -> 0.72f;
+            case SUB_SPEAKER, SPEAKER -> 0.72f;
             case LONG_SPEAKER, SHORT_SPEAKER -> 0.52f;
             default -> 0.52f;
         };

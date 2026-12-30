@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
@@ -99,6 +100,26 @@ public final class SpatialAudioEngine {
         double distanceRatio = distance / referenceDistance;
         double rangeFraction = distance / maxDistance;
         return (1.0 - rangeFraction * rangeFraction) / Math.sqrt(1.0 + distanceRatio * distanceRatio);
+    }
+
+    private static double subDistanceGain(double distance, double maxDistance) {
+        if (distance >= maxDistance) return 0.0;
+        double referenceDistance = Math.min(11.5, maxDistance * 0.55);
+        double distanceRatio = distance / referenceDistance;
+        double rangeFraction = distance / maxDistance;
+        return (1.0 - rangeFraction * rangeFraction) / Math.sqrt(1.0 + distanceRatio * distanceRatio);
+    }
+
+    private static double subDirectionalGain(Vec3 center, Vec3 emissionPoint, ListenerState listener) {
+        double frontX = emissionPoint.x - center.x;
+        double frontZ = emissionPoint.z - center.z;
+        double frontLen = Math.hypot(frontX, frontZ);
+        double dx = listener.x - center.x;
+        double dz = listener.z - center.z;
+        double horizDist = Math.hypot(dx, dz);
+        if (frontLen < 1.0e-5 || horizDist < 0.25) return 1.0;
+        double cosTheta = Math.clamp((frontX * dx + frontZ * dz) / (frontLen * horizDist), -1.0, 1.0);
+        return 0.85 + 0.15 * cosTheta;
     }
 
     private static double smoothStep(double fraction) {
@@ -342,6 +363,8 @@ public final class SpatialAudioEngine {
 
     private static final class SpeakerSource {
         final UUID speakerId;
+        final BlockPos speakerPos;
+        final boolean subwoofer;
         final int sourceId;
         final int[] bufferPool;
         final SpeakerPcmFilter pcmFilter;
@@ -351,6 +374,7 @@ public final class SpatialAudioEngine {
         int queuedSamples;
         int targetPrebuffer;
         float lastGain;
+        float driverGain = 1.0f;
         float lowGain = 1.0f;
         float highGain = 1.0f;
         boolean started;
@@ -361,8 +385,10 @@ public final class SpatialAudioEngine {
         float lastPhysListenerZ;
         Vec3 lastPhysCenter;
 
-        SpeakerSource(UUID speakerId, int sourceId, int[] bufferPool, SpeakerChannel channel, int targetPrebuffer) {
+        SpeakerSource(UUID speakerId, BlockPos speakerPos, boolean subwoofer, int sourceId, int[] bufferPool, SpeakerChannel channel, int targetPrebuffer) {
             this.speakerId = speakerId;
+            this.speakerPos = speakerPos;
+            this.subwoofer = subwoofer;
             this.sourceId = sourceId;
             this.bufferPool = bufferPool;
             this.pcmFilter = new SpeakerPcmFilter(speakerId);
@@ -436,6 +462,7 @@ public final class SpatialAudioEngine {
         final Map<UUID, SpeakerSource> sources = new HashMap<>();
         final PcmAccumulator accumulator = new PcmAccumulator();
         float phaseBlend;
+        boolean crossoverActive;
         boolean paused;
         long activeEpoch;
         int sampleRate = 48000;
@@ -720,10 +747,21 @@ public final class SpatialAudioEngine {
                 if (distanceSquared > maxRange * maxRange) continue;
                 double distance = Math.sqrt(distanceSquared);
                 Vec3 emissionPoint = sp.emissionPoint(center);
-                double rearCompensation = stereoOutput ? rearGain(emissionPoint, listener) : 1.0;
-                double gain = sp.gain() * makeup * distanceGain(distance, sp.maxDistance()) * rearCompensation;
-                float lowGain = cabinetLowGain(center, emissionPoint, listener);
-                float highGain = hrtfActive ? (float) (1.0 / (rearCompensation * Math.sqrt(rearCompensation))) : 1.0f;
+                boolean sub = sp.isSubwoofer();
+                double gain;
+                float lowGain;
+                float highGain;
+                if (sub) {
+                    double directivity = subDirectionalGain(center, emissionPoint, listener);
+                    gain = sp.gain() * makeup * subDistanceGain(distance, sp.maxDistance()) * directivity;
+                    lowGain = 1.0f;
+                    highGain = 1.0f;
+                } else {
+                    double rearCompensation = stereoOutput ? rearGain(emissionPoint, listener) : 1.0;
+                    gain = sp.gain() * makeup * distanceGain(distance, sp.maxDistance()) * rearCompensation;
+                    lowGain = cabinetLowGain(center, emissionPoint, listener);
+                    highGain = hrtfActive ? (float) (1.0 / (rearCompensation * Math.sqrt(rearCompensation))) : 1.0f;
+                }
                 filtered.add(new SpeakerPlayback(sp, center, emissionPoint, distance, Math.min(gain, MAX_SOURCE_GAIN), lowGain, highGain));
             }
             if (filtered.size() > MAX_SOURCES_PER_STREAM) {
@@ -734,31 +772,65 @@ public final class SpatialAudioEngine {
         }
 
         private void syncSpeakerSources(ActiveStream stream, List<SpeakerPlayback> activeList, ListenerState listener) {
-            double nearestDistance = Double.POSITIVE_INFINITY;
-            double gainPower = 0.0;
-            double peakGain = 0.0;
+            double nearestFullDist = Double.POSITIVE_INFINITY;
+            double fullPower = 0.0;
+            double fullPeak = 0.0;
+            double nearestSubDist = Double.POSITIVE_INFINITY;
+            double subPower = 0.0;
+            double subPeak = 0.0;
+            boolean hasSub = false;
+            boolean hasFullRange = false;
             Set<UUID> keepIds = new HashSet<>(Math.max(4, activeList.size() * 2));
             for (var playback : activeList) {
-                keepIds.add(playback.speaker().id());
+                var sp = playback.speaker();
+                keepIds.add(sp.id());
                 double gain = playback.gain();
-                gainPower += gain * gain;
-                peakGain = Math.max(peakGain, gain);
-                if (gain > 0.0) nearestDistance = Math.min(nearestDistance, playback.distance());
+                if (sp.isSubwoofer()) {
+                    hasSub = true;
+                    subPower += gain * gain;
+                    subPeak = Math.max(subPeak, gain);
+                    if (gain > 0.0) nearestSubDist = Math.min(nearestSubDist, playback.distance());
+                } else {
+                    hasFullRange = true;
+                    fullPower += gain * gain;
+                    fullPeak = Math.max(fullPeak, gain);
+                    if (gain > 0.0) nearestFullDist = Math.min(nearestFullDist, playback.distance());
+                }
             }
-            double ambientScale = powerGainScale(gainPower, peakGain, AMBIENT_GAIN_BUDGET);
-            double focusRatio = nearestDistance / FOCUS_DISTANCE_SCALE;
-            double focusRatioSquared = focusRatio * focusRatio;
-            double nearFocus = 1.0 / (1.0 + focusRatioSquared * focusRatioSquared);
-            double nearbyScale = 1.0;
-            if (nearFocus > 0.0) {
+            stream.crossoverActive = !stream.isMic && hasSub && hasFullRange;
+
+            double fullAmbientScale = powerGainScale(fullPower, fullPeak, AMBIENT_GAIN_BUDGET);
+            double fullFocusRatio = nearestFullDist / FOCUS_DISTANCE_SCALE;
+            double fullFocusRatioSq = fullFocusRatio * fullFocusRatio;
+            double fullNearFocus = 1.0 / (1.0 + fullFocusRatioSq * fullFocusRatioSq);
+            double fullNearbyScale = 1.0;
+            if (fullNearFocus > 0.0 && hasFullRange) {
                 double nearbyPower = 0.0;
                 double nearbyPeak = 0.0;
                 for (var playback : activeList) {
-                    double weightedGain = playback.gain() * nearSpeakerWeight(playback.distance(), nearestDistance);
+                    if (playback.speaker().isSubwoofer()) continue;
+                    double weightedGain = playback.gain() * nearSpeakerWeight(playback.distance(), nearestFullDist);
                     nearbyPower += weightedGain * weightedGain;
                     nearbyPeak = Math.max(nearbyPeak, weightedGain);
                 }
-                nearbyScale = powerGainScale(nearbyPower, nearbyPeak, NEAR_SPEAKER_GAIN_BUDGET);
+                fullNearbyScale = powerGainScale(nearbyPower, nearbyPeak, NEAR_SPEAKER_GAIN_BUDGET);
+            }
+
+            double subAmbientScale = powerGainScale(subPower, subPeak, AMBIENT_GAIN_BUDGET);
+            double subFocusRatio = nearestSubDist / FOCUS_DISTANCE_SCALE;
+            double subFocusRatioSq = subFocusRatio * subFocusRatio;
+            double subNearFocus = 1.0 / (1.0 + subFocusRatioSq * subFocusRatioSq);
+            double subNearbyScale = 1.0;
+            if (subNearFocus > 0.0 && hasSub) {
+                double nearbyPower = 0.0;
+                double nearbyPeak = 0.0;
+                for (var playback : activeList) {
+                    if (!playback.speaker().isSubwoofer()) continue;
+                    double weightedGain = playback.gain() * nearSpeakerWeight(playback.distance(), nearestSubDist);
+                    nearbyPower += weightedGain * weightedGain;
+                    nearbyPeak = Math.max(nearbyPeak, weightedGain);
+                }
+                subNearbyScale = powerGainScale(nearbyPower, nearbyPeak, NEAR_SPEAKER_GAIN_BUDGET);
             }
 
             var it = stream.sources.entrySet().iterator();
@@ -779,6 +851,7 @@ public final class SpatialAudioEngine {
             float secondGain = 0.0f;
             for (var playback : activeList) {
                 var sp = playback.speaker();
+                boolean sub = sp.isSubwoofer();
                 SpeakerSource src = stream.sources.get(sp.id());
                 if (src == null) {
                     int id = AL10.alGenSources();
@@ -803,11 +876,11 @@ public final class SpatialAudioEngine {
                         logAlErrorRateLimited("alGenBuffers failed for speaker source");
                         continue;
                     }
-                    src = new SpeakerSource(sp.id(), id, pool, sp.channel(), joinTarget);
+                    src = new SpeakerSource(sp.id(), sp.pos(), sub, id, pool, sp.channel(), joinTarget);
                     AL10.alSourcei(id, AL10.AL_SOURCE_RELATIVE, AL10.AL_FALSE);
                     AL10.alSourcei(id, AL10.AL_LOOPING, AL10.AL_FALSE);
                     AL10.alSourcef(id, AL10.AL_PITCH, 1.0f);
-                    attachRoomReverb(id, stream.isMic);
+                    attachRoomReverb(id, stream.isMic, sub);
                     stream.sources.put(sp.id(), src);
                 } else if (src.channel != sp.channel()) {
                     flushSpeakerSource(src, stream.basePrebuffer);
@@ -815,6 +888,10 @@ public final class SpatialAudioEngine {
                     src.targetPrebuffer = joinTarget;
                 }
 
+                double ambientScale = sub ? subAmbientScale : fullAmbientScale;
+                double nearFocus = sub ? subNearFocus : fullNearFocus;
+                double nearbyScale = sub ? subNearbyScale : fullNearbyScale;
+                double nearestDistance = sub ? nearestSubDist : nearestFullDist;
                 double mixScale = ambientScale;
                 if (nearFocus > 0.0) {
                     double nearbyWeight = nearSpeakerWeight(playback.distance(), nearestDistance);
@@ -823,11 +900,13 @@ public final class SpatialAudioEngine {
                 }
                 float gain = (float) (playback.gain() * mixScale);
                 updateSpeakerSourceSpatial(src, playback, listener, gain, stream.isMic);
-                if (gain > strongestGain) {
-                    secondGain = strongestGain;
-                    strongestGain = gain;
-                } else {
-                    secondGain = Math.max(secondGain, gain);
+                if (!sub) {
+                    if (gain > strongestGain) {
+                        secondGain = strongestGain;
+                        strongestGain = gain;
+                    } else {
+                        secondGain = Math.max(secondGain, gain);
+                    }
                 }
             }
             stream.phaseBlend = strongestGain > 0.0f
@@ -849,6 +928,7 @@ public final class SpatialAudioEngine {
         private void updateSpeakerSourceSpatial(SpeakerSource src, SpeakerPlayback playback, ListenerState listener, float gain, boolean isMic) {
             int id = src.sourceId;
             src.lastGain = gain;
+            src.driverGain = (float) playback.speaker().gain();
             src.lowGain = playback.lowGain();
             src.highGain = playback.highGain();
 
@@ -865,7 +945,7 @@ public final class SpatialAudioEngine {
             if (!SoundPhysicsBridge.isActive()) {
                 if (src.physicsApplied) {
                     SoundPhysicsBridge.resetSource(src.sourceId);
-                    attachRoomReverb(src.sourceId, isMic);
+                    attachRoomReverb(src.sourceId, isMic, src.subwoofer);
                     src.physicsApplied = false;
                 }
                 return;
@@ -881,7 +961,7 @@ public final class SpatialAudioEngine {
             }
             SoundPhysicsBridge.processSource(src.sourceId, center.x, center.y, center.z, isMic);
             SoundPhysicsBridge.clearDirectOcclusion(src.sourceId);
-            attachRoomReverb(src.sourceId, isMic);
+            attachRoomReverb(src.sourceId, isMic, src.subwoofer);
             src.lastPhysicsMs = now;
             src.lastPhysListenerX = listener.x;
             src.lastPhysListenerY = listener.y;
@@ -890,8 +970,8 @@ public final class SpatialAudioEngine {
             src.physicsApplied = true;
         }
 
-        private void attachRoomReverb(int sourceId, boolean isMic) {
-            if (!isMic && roomReverb != null) roomReverb.attach(sourceId);
+        private void attachRoomReverb(int sourceId, boolean isMic, boolean subwoofer) {
+            if (!isMic && !subwoofer && roomReverb != null) roomReverb.attach(sourceId);
         }
 
         private void handlePacket(ActiveStream stream, StreamQueue queue, AudioPacket pkt) {
@@ -916,6 +996,7 @@ public final class SpatialAudioEngine {
                 case PAUSE -> {
                     stream.paused = true;
                     for (var src : stream.sources.values()) {
+                        if (src.subwoofer) SubwooferExcursionState.remove(src.speakerPos);
                         if (AL10.alGetSourcei(src.sourceId, AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING) {
                             AL10.alSourcePause(src.sourceId);
                         }
@@ -990,10 +1071,19 @@ public final class SpatialAudioEngine {
                     continue;
                 }
                 int length = pcm.length & ~1;
+                SpeakerPcmFilter.CrossoverMode crossoverMode = src.subwoofer
+                        ? SpeakerPcmFilter.CrossoverMode.SUB_LPF
+                        : (stream.crossoverActive
+                                ? SpeakerPcmFilter.CrossoverMode.TOP_HPF
+                                : SpeakerPcmFilter.CrossoverMode.FULL_RANGE);
                 ByteBuffer staged;
-                if (src.pcmFilter.shouldProcess(stream.phaseBlend, src.lowGain, src.highGain)) {
+                if (src.pcmFilter.shouldProcess(crossoverMode, stream.phaseBlend, src.lowGain, src.highGain)) {
                     stagingFiltered = prepareStagingBuffer(stagingFiltered, length).order(ByteOrder.LITTLE_ENDIAN);
-                    src.pcmFilter.write(pcm, length, rate, stream.phaseBlend, src.lowGain, src.highGain, stagingFiltered);
+                    float excursion = src.pcmFilter.write(pcm, length, rate, crossoverMode,
+                            stream.phaseBlend, src.lowGain, src.highGain, stagingFiltered);
+                    if (src.subwoofer) {
+                        SubwooferExcursionState.update(src.speakerPos, excursion * Math.min(1.5f, src.driverGain));
+                    }
                     staged = stagingFiltered.flip();
                 } else {
                     src.pcmFilter.reset();
@@ -1100,6 +1190,7 @@ public final class SpatialAudioEngine {
         }
 
         private void flushSpeakerSource(SpeakerSource src, int basePrebuffer) {
+            if (src.subwoofer) SubwooferExcursionState.remove(src.speakerPos);
             AL10.alSourceStop(src.sourceId);
             AL10.alSourcei(src.sourceId, AL10.AL_BUFFER, 0);
             AL10.alSourceRewind(src.sourceId);
@@ -1225,6 +1316,7 @@ public final class SpatialAudioEngine {
             }
             activeStreams.clear();
             STREAMS.clear();
+            SubwooferExcursionState.clear();
         }
 
         private void drainQueuesWithoutContext() {

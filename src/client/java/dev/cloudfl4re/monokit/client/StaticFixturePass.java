@@ -36,10 +36,15 @@ public final class StaticFixturePass {
 
     public static boolean defer(FixtureKind kind, FixturePlacement.Mount mount, EffectEvaluator.Output state,
                                 PoseStack pose, int light, int overlay) {
+        return defer(kind, mount, state, 0f, pose, light, overlay);
+    }
+
+    public static boolean defer(FixtureKind kind, FixturePlacement.Mount mount, EffectEvaluator.Output state,
+                                float excursionZ, PoseStack pose, int light, int overlay) {
         if (FixtureLightShaders.body() == null || PixelModels.compiled(kind) == null) return false;
         var pool = queue.computeIfAbsent(kind, ignored -> new Pool());
         var inst = pool.obtain();
-        inst.set(mount, state, pose.last().pose(), light, overlay);
+        inst.set(mount, state, excursionZ, pose.last().pose(), light, overlay);
         if (kind == FixtureKind.Q7 || kind == FixtureKind.LINE) {
             PanelHaloRenderer.enqueue(kind, state, inst.transform);
         }
@@ -88,6 +93,8 @@ public final class StaticFixturePass {
                     if (compiled.fixed()) {
                         drawFixedBodies(compiled, pool, worldUniform, lightUniform);
                         drawClosedLenses(compiled.base().lensVbo(), pool, worldUniform, lightUniform, colorModUniform, false, null);
+                    } else if (kind.isSubwoofer()) {
+                        drawSubwooferBodies(compiled, pool, worldUniform, lightUniform);
                     } else {
                         drawArticulatedBodies(compiled, pool, worldUniform, lightUniform, colorModUniform);
                     }
@@ -136,6 +143,55 @@ public final class StaticFixturePass {
                 lightUniform.upload();
             }
             vbo.draw();
+        }
+    }
+
+    private static void drawSubwooferBodies(PixelModels.Compiled compiled, Pool pool,
+                                            Uniform worldUniform, Uniform lightUniform) {
+        int count = pool.count;
+        var items = pool.items;
+        for (int i = 0; i < count; i++) {
+            var inst = items.get(i);
+            inst.lod = lodFor(inst.transform);
+        }
+        VertexBuffer bound = null;
+        var basePart = compiled.base();
+        for (int i = 0; i < count; i++) {
+            var inst = items.get(i);
+            var baseVbo = basePart.bodyVbo(inst.lod);
+            if (baseVbo == null) continue;
+            if (baseVbo != bound) { baseVbo.bind(); bound = baseVbo; }
+            if (worldUniform != null) {
+                worldUniform.set(inst.transform);
+                worldUniform.upload();
+            }
+            if (lightUniform != null) {
+                lightUniform.set(LightTexture.block(inst.light) + 0.5f, LightTexture.sky(inst.light) + 0.5f);
+                lightUniform.upload();
+            }
+            baseVbo.draw();
+        }
+        var headPart = compiled.head();
+        for (int i = 0; i < count; i++) {
+            var inst = items.get(i);
+            var headVbo = headPart.bodyVbo(inst.lod);
+            if (headVbo == null) continue;
+            if (headVbo != bound) { headVbo.bind(); bound = headVbo; }
+            if (inst.excursionZ != 0f) {
+                HEAD_MAT.set(inst.transform).translate(0f, 0f, inst.excursionZ);
+                if (worldUniform != null) {
+                    worldUniform.set(HEAD_MAT);
+                    worldUniform.upload();
+                }
+            } else if (worldUniform != null) {
+                worldUniform.set(inst.transform);
+                worldUniform.upload();
+            }
+            if (lightUniform != null) {
+                lightUniform.set(LightTexture.block(inst.light) + 0.5f, LightTexture.sky(inst.light) + 0.5f);
+                lightUniform.upload();
+            }
+            headVbo.draw();
         }
     }
 
@@ -332,13 +388,15 @@ public final class StaticFixturePass {
         final Matrix4f transform = new Matrix4f();
         int light;
         int overlay;
+        float excursionZ;
         float pan;
         float tilt;
         int lod;
 
-        void set(FixturePlacement.Mount mount, EffectEvaluator.Output state, Matrix4f mat, int light, int overlay) {
+        void set(FixturePlacement.Mount mount, EffectEvaluator.Output state, float excursionZ, Matrix4f mat, int light, int overlay) {
             this.mount = mount;
             this.state = state;
+            this.excursionZ = excursionZ;
             this.transform.set(mat);
             this.light = light;
             this.overlay = overlay;

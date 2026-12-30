@@ -15,6 +15,7 @@ MODELS = {
     'short_speaker': ('Short_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
     'long_speaker': ('Long_Speaker_Pixel', 1 / 35, [0, 0, 0], 0, 180),
     'stack_speaker': ('Stack_Speaker_Pixel', 1 / 32, [0, 0, 0], 0, 180),
+    'sub_speaker': ('Sub_Speaker_Pixel', 1 / 32, [0, 15.5, 0], 0, 180),
     'speaker': ('Speaker_Pixel', 1 / 32, [0, 0, 0], 0, 180),
     'mic_stand': ('Mic_Stand_Pixel', 1 / 32, [0, 0, 0], 0, 180),
     'handheld_mic': ('Handheld_Mic_Pixel', 1 / 32, [0, 0, 0], 0, 180),
@@ -117,7 +118,7 @@ def compile_model(kind, folder, scale, pivot, tilt, yaw):
                 visit(node.get('children', []), parents + [group['name']])
     visit(model['outliner'], [])
     scale = scale if isinstance(scale, list) else [scale] * 3
-    shift = [1.5, .25 / 14.5, 0] if kind == 'truss' else [0, 0, 0]
+    shift = [1.5, .25 / 14.5, 0] if kind == 'truss' else ([0.5, 0, 0] if kind == 'sub_speaker' else [0, 0, 0])
     def position(p):
         rotated = rotate(p, [0, yaw, 0])
         return [rotated[i] * scale[i] + shift[i] for i in range(3)]
@@ -132,7 +133,7 @@ def compile_model(kind, folder, scale, pivot, tilt, yaw):
         if cube['type'] != 'cube':
             raise ValueError('Unsupported element ' + cube['type'])
         ancestors = ancestry[cube['uuid']]
-        if any(n in ancestors for n in ('Tilt_Head', 'Lamp_Head_Tilt', 'Tilting_Light_Bar')):
+        if any(n in ancestors for n in ('Tilt_Head', 'Lamp_Head_Tilt', 'Tilting_Light_Bar', 'Woofer_Driver')):
             part = 'head'
         elif kind == 'laser' and 'Hanging_Yoke' not in ancestors:
             part = 'head'

@@ -3,7 +3,7 @@ package dev.cloudfl4re.monokit.model;
 public enum FixtureKind {
     PROFILE(12), FOLLOW(10), LASER(0.5), Q7(35), LINE(12),
     TRUSS_1(0), TRUSS_2(0), TRUSS_3(0), TRUSS(0), TRUSS_CORNER(0), TRUSS_VERTICAL(0),
-    SHORT_SPEAKER(0), LONG_SPEAKER(0), STACK_SPEAKER(0), SPEAKER(0),
+    SHORT_SPEAKER(0), LONG_SPEAKER(0), STACK_SPEAKER(0), SUB_SPEAKER(0), SPEAKER(0),
     MIC_STAND(0), HANDHELD_MIC(0);
 
     private final double angle;
@@ -29,7 +29,8 @@ public enum FixtureKind {
         return this == TRUSS_1 || this == TRUSS_2 || this == TRUSS_3 || this == TRUSS || this == TRUSS_VERTICAL;
     }
     public boolean isTruss() { return isStraightTruss() || this == TRUSS_CORNER; }
-    public boolean isSpeaker() { return this == SHORT_SPEAKER || this == LONG_SPEAKER || this == STACK_SPEAKER || this == SPEAKER; }
+    public boolean isSpeaker() { return this == SHORT_SPEAKER || this == LONG_SPEAKER || this == STACK_SPEAKER || this == SUB_SPEAKER || this == SPEAKER; }
+    public boolean isSubwoofer() { return this == SUB_SPEAKER; }
     public boolean isRoomSpeaker() { return this == SPEAKER; }
     public boolean isHangingSpeaker() { return this == SHORT_SPEAKER || this == LONG_SPEAKER; }
     public boolean isMicStand() { return this == MIC_STAND; }
@@ -48,9 +49,15 @@ public enum FixtureKind {
         return switch (this) {
             case LONG_SPEAKER -> 5;
             case SHORT_SPEAKER, STACK_SPEAKER -> 3;
-            case SPEAKER -> 1;
+            case SUB_SPEAKER, SPEAKER -> 1;
             default -> 1;
         };
+    }
+    public int speakerWidth() {
+        return this == SUB_SPEAKER ? 2 : 1;
+    }
+    public int speakerBlockCount() {
+        return speakerWidth() * speakerHeight();
     }
     public int micStandHeight() {
         return this == MIC_STAND ? 2 : 1;

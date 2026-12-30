@@ -22,6 +22,9 @@ public final class FixtureFootprint {
         if ("stack_speaker".equals(kind)) {
             return spanCells(3, "up");
         }
+        if ("sub_speaker".equals(kind)) {
+            return spanCells(2, facing);
+        }
         if ("speaker".equals(kind)) {
             return List.of(new Cell(0, 0, 0));
         }

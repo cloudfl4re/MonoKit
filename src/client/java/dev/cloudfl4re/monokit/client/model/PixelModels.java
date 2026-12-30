@@ -81,7 +81,7 @@ public final class PixelModels extends SimplePreparableReloadListener<Map<Fixtur
         var base = model.parts().get("base");
         var pan = model.parts().get("pan");
         var head = model.parts().get("head");
-        boolean fixed = !kind.emitsLight() || kind.hasFixedFacing() || kind == FixtureKind.LASER;
+        boolean fixed = (!kind.emitsLight() && !kind.isSubwoofer()) || kind.hasFixedFacing() || kind == FixtureKind.LASER;
         boolean truss = kind.isTruss();
         float midThreshold = truss ? 0.09f : 0.06f;
         float farThreshold = truss ? 0.09f : 0.14f;

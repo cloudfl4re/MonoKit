@@ -50,6 +50,11 @@ public final class PixelModelRenderer {
 
     public static void render(FixtureKind kind, FixturePlacement.Mount mount, EffectEvaluator.Output state, PoseStack pose,
                               MultiBufferSource buffers, int light, int overlay, boolean deferred, boolean inWorld) {
+        render(kind, mount, state, 0f, pose, buffers, light, overlay, deferred, inWorld);
+    }
+
+    public static void render(FixtureKind kind, FixturePlacement.Mount mount, EffectEvaluator.Output state, float excursionZ, PoseStack pose,
+                              MultiBufferSource buffers, int light, int overlay, boolean deferred, boolean inWorld) {
         var compiled = PixelModels.compiled(kind);
         if (compiled == null) return;
         boolean shadow = IrisFixturePass.shadowPass();
@@ -62,6 +67,14 @@ public final class PixelModelRenderer {
             if (!deferred && !shadow && state != null && state.brightness() > 0) {
                 drawGlow(part.part, state, pose, buffers.getBuffer(EMISSIVE.get(kind)), overlay, isLedPanel(kind));
             }
+            return;
+        }
+        if (kind.isSubwoofer()) {
+            drawBody(compiled.base(), null, pose, consumer, light, overlay, lod, shadow);
+            pose.pushPose();
+            if (!shadow && excursionZ != 0f) pose.translate(0.0, 0.0, excursionZ);
+            drawBody(compiled.head(), null, pose, consumer, light, overlay, lod, shadow);
+            pose.popPose();
             return;
         }
         FixtureGeometry.computeArticulation(mount, state, compiled.neutralTilt(), ARTIC_SCRATCH);

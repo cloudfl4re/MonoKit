@@ -136,10 +136,11 @@ public final class FixtureWorld implements AutoCloseable {
             for (int cz = minZ; cz <= maxZ; cz++) {
                 if (!world.isChunkLoaded(cx, cz)) continue;
                 var candidates = world.getChunkAt(cx, cz).getTileEntities(block -> {
-                    if (block.getX() < area.minX() || block.getX() > area.maxX()
-                            || block.getZ() < area.minZ() || block.getZ() > area.maxZ()) return false;
                     var kind = items.blockKind(block.getType());
                     if (kind == null || !kind.isControllable()) return false;
+                    int horiz = Math.max(0, kind.speakerWidth() - 1);
+                    if (block.getX() + horiz < area.minX() || block.getX() - horiz > area.maxX()
+                            || block.getZ() + horiz < area.minZ() || block.getZ() - horiz > area.maxZ()) return false;
                     int extent = Math.max(kind.speakerHeight(), kind.micStandHeight()) - 1;
                     return block.getY() + extent >= area.minY() && block.getY() - extent <= area.maxY() && at(block) == null;
                 }, false);
@@ -177,9 +178,17 @@ public final class FixtureWorld implements AutoCloseable {
                 return null;
             }
             if (part > 0) {
-                boolean ceiling = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(props.get("mount"));
-                int dy = ceiling ? part : -part;
-                block = block.getRelative(0, dy, 0);
+                if (kind.speakerWidth() > 1) {
+                    String facing = normalizeFacing(kind, props.get("facing"));
+                    var cells = FixtureFootprint.cells(kind.name().toLowerCase(Locale.ROOT), facing, "floor");
+                    if (part >= cells.size()) return null;
+                    var cell = cells.get(part);
+                    block = block.getRelative(-cell.x(), -cell.y(), -cell.z());
+                } else {
+                    boolean ceiling = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(props.get("mount"));
+                    int dy = ceiling ? part : -part;
+                    block = block.getRelative(0, dy, 0);
+                }
                 var originExisting = at(block);
                 if (originExisting != null) return originExisting;
                 if (items.blockKind(block.getType()) != kind) return null;
@@ -397,10 +406,10 @@ public final class FixtureWorld implements AutoCloseable {
                 String trussId = kind == FixtureKind.TRUSS_VERTICAL ? "truss" : id;
                 yield "monokit:" + trussId + "[facing=" + dir + ",part=" + Math.clamp(part, 0, Math.max(0, kind.trussLength() - 1)) + "]";
             }
-            case SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER, SPEAKER -> {
+            case SHORT_SPEAKER, LONG_SPEAKER, STACK_SPEAKER, SUB_SPEAKER, SPEAKER -> {
                 String speakerMount = kind.isHangingSpeaker() && "ceiling".equalsIgnoreCase(mount) ? "ceiling" : "floor";
                 yield "monokit:" + id + "[facing=" + dir + ",mount=" + speakerMount
-                        + ",part=" + Math.clamp(part, 0, Math.max(0, kind.speakerHeight() - 1)) + "]";
+                        + ",part=" + Math.clamp(part, 0, Math.max(0, kind.speakerBlockCount() - 1)) + "]";
             }
             case MIC_STAND -> "monokit:mic_stand[facing=" + dir + ",part=" + Math.clamp(part, 0, 1) + "]";
             case HANDHELD_MIC -> throw new IllegalArgumentException("invalid");

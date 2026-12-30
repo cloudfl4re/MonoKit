@@ -49,8 +49,29 @@ public record ClientSpeaker(
             case LONG_SPEAKER -> FixturePlacement.LONG_SPEAKER_HEIGHT;
             case STACK_SPEAKER -> FixturePlacement.STACK_SPEAKER_HEIGHT;
             case SHORT_SPEAKER -> FixturePlacement.SHORT_SPEAKER_HEIGHT;
+            case SUB_SPEAKER -> FixturePlacement.SUB_SPEAKER_HEIGHT;
             case SPEAKER -> FixturePlacement.SPEAKER_HEIGHT;
             default -> 1.0f;
+        };
+    }
+
+    public boolean isSubwoofer() {
+        return kind != null && kind.isSubwoofer();
+    }
+
+    private int lateralDx() {
+        return switch (facing) {
+            case "south" -> -1;
+            case "east", "west" -> 0;
+            default -> 1;
+        };
+    }
+
+    private int lateralDz() {
+        return switch (facing) {
+            case "east" -> 1;
+            case "west" -> -1;
+            default -> 0;
         };
     }
 
@@ -59,6 +80,10 @@ public record ClientSpeaker(
         double y = isCeilingMounted()
                 ? pos.getY() + 1.0 - h * 0.5
                 : pos.getY() + h * 0.5;
+        if (kind != null && kind.speakerWidth() > 1) {
+            double halfSpan = (kind.speakerWidth() - 1) * 0.5;
+            return new Vec3(pos.getX() + 0.5 + lateralDx() * halfSpan, y, pos.getZ() + 0.5 + lateralDz() * halfSpan);
+        }
         return new Vec3(pos.getX() + 0.5, y, pos.getZ() + 0.5);
     }
 
@@ -67,7 +92,8 @@ public record ClientSpeaker(
     }
 
     Vec3 emissionPoint(Vec3 center) {
-        double frontOffset = kind != null && kind.isRoomSpeaker() ? 0.42 : 0.56;
+        double frontOffset = kind != null && kind.isRoomSpeaker() ? 0.42
+                : (kind != null && kind.isSubwoofer() ? 0.52 : 0.56);
         Vec3 direction = facingVector();
         return center.add(direction.x * frontOffset, 0.0, direction.z * frontOffset);
     }
@@ -87,10 +113,23 @@ public record ClientSpeaker(
         if (kind != null && kind.isRoomSpeaker()) {
             return new Vec3(origin.x + dir.x * 0.48, origin.y + 0.35, origin.z + dir.z * 0.48);
         }
+        if (kind != null && kind.isSubwoofer()) {
+            return new Vec3(origin.x + dir.x * 0.60, origin.y + 0.55, origin.z + dir.z * 0.60);
+        }
         return new Vec3(origin.x + dir.x * 0.78, origin.y, origin.z + dir.z * 0.78);
     }
 
     public List<BlockPos> footprintPositions() {
+        if (kind != null && kind.speakerWidth() > 1) {
+            int width = kind.speakerWidth();
+            int dx = lateralDx();
+            int dz = lateralDz();
+            var result = new ArrayList<BlockPos>(width);
+            for (int i = 0; i < width; i++) {
+                result.add(pos.offset(dx * i, 0, dz * i));
+            }
+            return List.copyOf(result);
+        }
         int count = kind == null ? 1 : Math.max(1, kind.speakerHeight());
         int step = isCeilingMounted() ? -1 : 1;
         var result = new ArrayList<BlockPos>(count);

@@ -46,7 +46,7 @@ public final class ClientMicrophones {
         String targetStage = mic.stageId();
         var matched = new ArrayList<ClientSpeaker>();
         for (var sp : ClientSpeakers.all()) {
-            if (sp.enabled() && targetStage.equals(sp.stageId())) {
+            if (sp.enabled() && !sp.isSubwoofer() && targetStage.equals(sp.stageId())) {
                 matched.add(sp);
             }
         }

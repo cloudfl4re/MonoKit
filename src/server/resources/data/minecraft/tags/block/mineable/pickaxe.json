@@ -14,6 +14,7 @@
     "monokit:short_speaker",
     "monokit:long_speaker",
     "monokit:stack_speaker",
+    "monokit:sub_speaker",
     "monokit:speaker",
     "monokit:mic_stand"
   ]

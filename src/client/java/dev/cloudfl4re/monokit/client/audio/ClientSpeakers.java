@@ -52,6 +52,7 @@ public final class ClientSpeakers {
         boolean hadAny = !speakers.isEmpty();
         speakers = Map.of();
         byPos = Map.of();
+        SubwooferExcursionState.clear();
         SpatialAudioEngine.clearAllStreams();
         if (hadAny) notifyChanged();
     }

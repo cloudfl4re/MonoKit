@@ -36,8 +36,8 @@ class FixtureAreaTest {
         var area = FixtureArea.between(WORLD, 200, 70, 1, 0, 64, 0);
         long before = fixtures.revision();
         var result = fixtures.bindArea(area, target, List.of(), 256);
-        assertEquals(10, result.bound());
-        assertEquals(10, result.changed());
+        assertEquals(11, result.bound());
+        assertEquals(11, result.changed());
         var storage = new ShowStorage(directory);
         storage.save(storage.encode(document));
         var restored = new FixtureManager(storage.load());

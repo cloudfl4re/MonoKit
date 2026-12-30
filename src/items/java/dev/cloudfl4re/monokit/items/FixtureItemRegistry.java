@@ -57,6 +57,7 @@ public final class FixtureItemRegistry {
         registerBlock(FixtureKind.SHORT_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SHORT_SPEAKER, blockProps(true)));
         registerBlock(FixtureKind.LONG_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.LONG_SPEAKER, blockProps(true)));
         registerBlock(FixtureKind.STACK_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.STACK_SPEAKER, blockProps(true)));
+        registerBlock(FixtureKind.SUB_SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SUB_SPEAKER, blockProps(true)));
         registerBlock(FixtureKind.SPEAKER, () -> new FixtureBlock.Speaker(FixtureKind.SPEAKER, blockProps(false)));
         registerBlock(FixtureKind.MIC_STAND, () -> new FixtureBlock.MicStand(blockProps(false)));
 
@@ -83,7 +84,7 @@ public final class FixtureItemRegistry {
                             FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
                             FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
                             FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER,
-                            FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
+                            FixtureKind.SUB_SPEAKER, FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
                         output.accept(ITEM_MAP.get(kind).get());
                     }
                     output.accept(HANDHELD_MIC.get());
@@ -149,7 +150,7 @@ public final class FixtureItemRegistry {
                     FixtureKind.LINE, FixtureKind.TRUSS_1, FixtureKind.TRUSS_2, FixtureKind.TRUSS_3,
                     FixtureKind.TRUSS, FixtureKind.TRUSS_CORNER,
                     FixtureKind.SHORT_SPEAKER, FixtureKind.LONG_SPEAKER, FixtureKind.STACK_SPEAKER,
-                    FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
+                    FixtureKind.SUB_SPEAKER, FixtureKind.SPEAKER, FixtureKind.MIC_STAND)) {
                 event.accept(ITEM_MAP.get(kind).get());
             }
             event.accept(HANDHELD_MIC.get());

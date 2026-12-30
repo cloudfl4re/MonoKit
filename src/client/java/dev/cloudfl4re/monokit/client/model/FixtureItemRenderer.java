@@ -36,18 +36,22 @@ public final class FixtureItemRenderer extends BlockEntityWithoutLevelRenderer {
                 case SHORT_SPEAKER -> .36f;
                 case LONG_SPEAKER -> .21f;
                 case STACK_SPEAKER -> .40f;
+                case SUB_SPEAKER -> .46f;
                 case SPEAKER -> .85f;
                 case MIC_STAND -> .52f;
                 case HANDHELD_MIC -> .92f;
                 default -> .24f;
             };
-            float shiftX = kind.isStraightTruss() && kind != FixtureKind.TRUSS_VERTICAL
-                    ? -(kind.trussLength() - 1) * 0.5f : 0f;
+            float shiftX = kind == FixtureKind.SUB_SPEAKER
+                    ? -0.5f
+                    : (kind.isStraightTruss() && kind != FixtureKind.TRUSS_VERTICAL
+                            ? -(kind.trussLength() - 1) * 0.5f : 0f);
             float shiftY = switch (kind) {
                 case TRUSS_VERTICAL -> -2f;
                 case SHORT_SPEAKER -> -1.38f;
                 case LONG_SPEAKER -> -2.41f;
                 case STACK_SPEAKER -> -1.19f;
+                case SUB_SPEAKER -> -0.48f;
                 case SPEAKER -> -0.47f;
                 case MIC_STAND -> -0.80f;
                 case HANDHELD_MIC -> -0.48f;

@@ -48,7 +48,7 @@ final class ConsoleAudioPanel {
         ui.text(body, "声道", 352, 546, 220, 20, .84f, SECONDARY, Align.left);
         device.choose(body, 352, 506, 440, new String[] {"左声道 (L)", "二合一单声道 (M)", "右声道 (R)"},
                 new String[] {"left", "mono", "right"}, () -> str(audio(SPEAKER), "channel", "mono"), v -> set(SPEAKER, "channel", v, true));
-        double range = switch (fixture.kind()) { case "long_speaker" -> 96; case "stack_speaker" -> 72; case "speaker" -> 28; default -> 64; };
+        double range = switch (fixture.kind()) { case "long_speaker" -> 96; case "sub_speaker" -> 88; case "stack_speaker" -> 72; case "speaker" -> 28; default -> 64; };
         gain(SPEAKER, "独立增益", 444);
         ui.slider(body, "最大听距", 8, 192, 2, 352, 384, 440,
                 () -> audioValue(SPEAKER, "maxDistance", range), f(0, " 格"),

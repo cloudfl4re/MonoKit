@@ -25,7 +25,7 @@ final class ConsoleData {
 
         String tabKind() {
             return switch (kind) {
-                case "speaker", "short_speaker", "long_speaker", "stack_speaker" -> "speaker";
+                case "speaker", "short_speaker", "long_speaker", "stack_speaker", "sub_speaker" -> "speaker";
                 case "mic_stand", "handheld_mic" -> "mic";
                 default -> kind;
             };

@@ -6,6 +6,7 @@ import dev.cloudfl4re.monokit.client.ClientFixtures;
 import dev.cloudfl4re.monokit.client.FixtureAnimation;
 import dev.cloudfl4re.monokit.client.IrisFixturePass;
 import dev.cloudfl4re.monokit.client.StaticFixturePass;
+import dev.cloudfl4re.monokit.client.audio.SubwooferExcursionState;
 import dev.cloudfl4re.monokit.items.FixtureBlock;
 import dev.cloudfl4re.monokit.items.FixtureBlockEntity;
 import dev.cloudfl4re.monokit.items.FixturePlacement;
@@ -91,10 +92,17 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
             }
         }
 
+        float excursionZ = 0f;
+        if (renderKind.isSubwoofer()) {
+            var mat = pose.last().pose();
+            float distSq = mat.m30() * mat.m30() + mat.m31() * mat.m31() + mat.m32() * mat.m32();
+            excursionZ = SubwooferExcursionState.sampleLocalZOffset(entity.getBlockPos(), distSq);
+        }
+
         if (!IrisFixturePass.active() && !IrisFixturePass.shadowPass()
-                && StaticFixturePass.defer(renderKind, mount, anim, pose, light, overlay)) return;
+                && StaticFixturePass.defer(renderKind, mount, anim, excursionZ, pose, light, overlay)) return;
         boolean deferred = renderKind.emitsLight() && IrisFixturePass.defer(renderKind, mount, anim, pose, overlay);
-        PixelModelRenderer.render(renderKind, mount, anim, pose, buffers, light, overlay, deferred, true);
+        PixelModelRenderer.render(renderKind, mount, anim, excursionZ, pose, buffers, light, overlay, deferred, true);
     }
 
     private static void applySnapTransform(PoseStack pose, FixtureKind kind, boolean vertical,
@@ -177,7 +185,8 @@ public final class FixtureBlockEntityRenderer implements BlockEntityRenderer<Fix
                 return new AABB(entity.getBlockPos()).inflate(fb.kind().trussLength() - 0.5);
             }
             if (fb.kind().isSpeaker()) {
-                return new AABB(entity.getBlockPos()).inflate(1.5, fb.kind().speakerHeight(), 1.5);
+                double horiz = fb.kind().speakerWidth() > 1 ? 2.0 : 1.5;
+                return new AABB(entity.getBlockPos()).inflate(horiz, fb.kind().speakerHeight(), horiz);
             }
             if (fb.kind().isMicStand()) {
                 return new AABB(entity.getBlockPos()).inflate(1.0, fb.kind().micStandHeight(), 1.0);
